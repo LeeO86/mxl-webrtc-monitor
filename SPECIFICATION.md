@@ -330,7 +330,7 @@ self-contained. The same settings exist in every repo with browser previews.
   failure), channel label, routed source label, state badge, format, encoder,
   audio meters (bars per input channel, selected pair highlighted), mute/unmute
   (audio muted by default in the browser).
-- Status and meters via one WebSocket (`/api/v1/events`).
+- Status and meters via one WebSocket (`/api/v1/events`). Each client is sent from its own queue without waiting; a client more than 64 updates or 1 MiB behind is disconnected (log `ui_client_dropped`), so one slow client cannot hold up the others or the main loop. Normal HTTP replies give up after 2 s (`SO_SNDTIMEO`).
 - Works without internet access (all assets embedded).
 
 ### 6.2 Admin pages

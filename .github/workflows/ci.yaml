@@ -101,3 +101,9 @@ jobs:
           export LD_LIBRARY_PATH=/opt/mxl/lib
           export MEDIAMTX_BIN=/tmp/mediamtx/mediamtx
           tests/integration/interlaced.sh build/mxl-webrtc-monitor build/mxl-flow-writer
+
+      - name: Integration, slow web UI client
+        run: |
+          export LD_LIBRARY_PATH=/opt/mxl/lib
+          export MEDIAMTX_BIN=/tmp/mediamtx/mediamtx
+          tests/integration/ui_slow_client.sh build/mxl-webrtc-monitor
