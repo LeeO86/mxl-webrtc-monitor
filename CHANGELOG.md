@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- **A slow web UI client no longer freezes the monitor's main loop.** The UI updates (`/api/v1/events`, 10 per second) were sent from the main loop to every UI client in turn, waiting for each one. One client that read slowly or not at all (a sleeping laptop, a frozen browser tab, a dropped Wi-Fi) stopped the updates for all other clients, the viewer and label refresh, and the reaction to SIGTERM until the kubelet killed the pod. Each UI client now has its own small queue that is sent without waiting; a client more than 64 updates or 1 MiB behind is disconnected (log `ui_client_dropped` with its address) and its page reconnects. Normal HTTP replies give up after 2 s on a client that does not take them. New test `tests/integration/ui_slow_client.sh`.
+
 ## 1.4.2
 
 ### Fixes
