@@ -53,9 +53,12 @@ const num = (v, digits = 0) => (Number.isFinite(v) ? v.toFixed(digits) : "–");
         <dt>MXL root mounted</dt>
         <dd><Pill v-bind="yes(ready.mxl_root)" /> <code>{{ values.MXL_DOMAIN_SCAN_PATH }}</code></dd>
         <dt>NMOS registered</dt>
-        <dd><Pill v-bind="yes(ready.nmos)" /></dd>
+        <dd v-if="ready.nmos_registered === undefined"><Pill text="no registry" kind="neutral" /></dd>
+        <dd v-else><Pill :text="ready.nmos_registered ? 'yes' : 'no'" :kind="ready.nmos_registered ? 'ok' : 'warn'" /></dd>
+        <dt>Host clock (TAI)</dt>
+        <dd><Pill :text="ready.timing_trusted === false ? 'offset wrong' : 'ok'" :kind="ready.timing_trusted === false ? 'bad' : 'ok'" /></dd>
         <dt>MediaMTX API</dt>
-        <dd v-if="shared"><Pill text="shared: not part of readiness" kind="neutral" /></dd>
+        <dd v-if="shared"><Pill text="shared" kind="neutral" /></dd>
         <dd v-else><Pill :text="ready.mediamtx ? 'answers' : 'no answer'" :kind="ready.mediamtx ? 'ok' : 'bad'" /></dd>
         <dt>Restart required</dt>
         <dd><Pill :text="health.statusz?.body?.restart_required ? 'yes' : 'no'" :kind="health.statusz?.body?.restart_required ? 'warn' : 'ok'" /></dd>

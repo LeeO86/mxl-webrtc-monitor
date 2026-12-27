@@ -7,7 +7,6 @@
 
 #include <cctype>
 #include <filesystem>
-#include <fstream>
 #include <sstream>
 
 namespace mwm
@@ -92,6 +91,37 @@ std::string widgetsJson(Config const& cfg)
     return out.str();
 }
 
+// True when WIDGET_FRAME_ANCESTORS lists this Origin (or holds `*`): /widgets then answers it with CORS.
+bool listedOrigin(std::string const& sources, std::string origin)
+{
+    auto const normal = [](std::string text) {
+        for (char& c : text)
+        {
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        while (!text.empty() && text.back() == '/')
+        {
+            text.pop_back();
+        }
+        return text;
+    };
+    origin = normal(origin);
+    if (origin.empty() || origin == "null")
+    {
+        return false;
+    }
+    std::istringstream tokens(sources);
+    std::string token;
+    while (tokens >> token)
+    {
+        if (token == "*" || normal(token) == origin)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 // The parameters of /widget/channel: ch 1..MONITOR_CHANNELS, labels and meters booleans, theme. Empty when valid.
 std::string channelWidgetError(Config const& cfg, std::map<std::string, std::string> const& params)
 {
@@ -144,9 +174,14 @@ void Api::setMetrics(std::function<std::string()> metrics)
     metrics_ = std::move(metrics);
 }
 
-void Api::setNmosRegistered(std::function<bool()> probe)
+void Api::setRegistration(std::function<Registration()> probe)
 {
-    nmosRegistered_ = std::move(probe);
+    registration_ = std::move(probe);
+}
+
+void Api::setTimingTrusted(bool trusted)
+{
+    timingTrusted_ = trusted;
 }
 
 void Api::setMediamtxReachable(std::function<bool()> probe)
@@ -295,12 +330,21 @@ HttpResponse Api::handle(HttpRequest const& request)
     if (request.method == "GET" && request.path == "/readyz")
     {
         bool const root = mxlRootMounted(cfg.mxl_domain_scan_path);
-        bool const nmos = !cfg.nmos_enable || (nmosRegistered_ && nmosRegistered_());
+        // Registered once since the start is enough: a registry that is lost later must not take the web
+        // access away while the previews run. MediaMTX is shown only: a failed preview is no reason either.
+        auto const registration = registration_ ? registration_() : Registration::NotUsed;
+        bool const nmos = registration != Registration::Never;
         bool const mtx = mediamtx_ && mediamtx_();
         HttpResponse response;
-        response.status = root && nmos && mtx ? 200 : 503;
+        response.status = root && nmos ? 200 : 503;
         std::ostringstream body;
-        body << "{\"mxl_root\":" << (root ? "true" : "false") << ",\"nmos\":" << (nmos ? "true" : "false") << ",\"mediamtx\":" << (mtx ? "true" : "false") << "}";
+        body << "{\"mxl_root\":" << (root ? "true" : "false") << ",\"nmos\":" << (nmos ? "true" : "false") << ",\"mediamtx\":" << (mtx ? "true" : "false")
+             << ",\"timing_trusted\":" << (timingTrusted_ ? "true" : "false");
+        if (registration != Registration::NotUsed)
+        {
+            body << ",\"nmos_registered\":" << (registration == Registration::Registered ? "true" : "false");
+        }
+        body << "}";
         response.body = body.str();
         return response;
     }
@@ -308,9 +352,23 @@ HttpResponse Api::handle(HttpRequest const& request)
     {
         return {200, "application/json", statusJson()};
     }
-    if (request.method == "GET" && request.path == "/widgets")
+    if (request.path == "/widgets")
     {
-        return {200, "application/json", widgetsJson(cfg)};
+        if (request.method != "GET")
+        {
+            HttpResponse response{405, "application/json", "{\"error\":\"only GET\"}"};
+            response.headers.emplace_back("Allow", "GET");
+            return response;
+        }
+        // A page on a listed origin may read the list; the answer depends on the asking origin.
+        HttpResponse response{200, "application/json", widgetsJson(cfg)};
+        auto const origin = request.header("origin");
+        if (origin && listedOrigin(cfg.widget_frame_ancestors, *origin))
+        {
+            response.headers.emplace_back("Access-Control-Allow-Origin", *origin);
+        }
+        response.headers.emplace_back("Vary", "Origin");
+        return response;
     }
     if (request.method == "GET" && request.path.rfind("/widget/", 0) == 0)
     {
@@ -458,12 +516,7 @@ HttpResponse Api::handle(HttpRequest const& request)
         }
         try
         {
-            auto const path = std::filesystem::temp_directory_path() / "mxl-webrtc-monitor-config.json";
-            {
-                std::ofstream out(path, std::ios::trunc);
-                out << request.body;
-            }
-            auto file = loadConfigFile(path.string(), nullptr);
+            auto file = parseConfigFile(request.body, nullptr);
             store_->replaceFile(file);
             auto updated = store_->get();
             book_->reset(updated);
