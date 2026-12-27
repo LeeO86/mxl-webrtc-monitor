@@ -405,7 +405,7 @@ mkdir -p "$WORKDIR/state-shared"
 cp "$STATE_DIR/is05.json" "$WORKDIR/state-shared/"
 SHARED_WEB="http://127.0.0.1:$((WEB_PORT + 1))"
 WEB_PORT=$((WEB_PORT + 1)) NMOS_ENABLE=false TSL_ENABLE=false STATE_DIR="$WORKDIR/state-shared" MEDIAMTX_CONFIG_PATH="$WORKDIR/state-shared/mediamtx.yml" \
-  PREVIEW_PUBLISH_URL="rtsp://127.0.0.1:${SHARED_RTSP_PORT}" PREVIEW_PATH_PREFIX=test-all/mon PREVIEW_HLS_URL="http://127.0.0.1:${SHARED_HLS_PORT}" \
+  PREVIEW_PUBLISH_URL="rtsp://127.0.0.1:${SHARED_RTSP_PORT}" PREVIEW_PATH_PREFIX=studio/mon PREVIEW_HLS_URL="http://127.0.0.1:${SHARED_HLS_PORT}" \
   MEDIAMTX_API_URL="http://127.0.0.1:${SHARED_API_PORT}" "$BIN" >"$WORKDIR/monitor-shared.log" 2>&1 &
 MONITOR_PID=$!
 PIDS+=("$MONITOR_PID")
@@ -416,7 +416,7 @@ if grep -q '"event":"mediamtx_started"' "$WORKDIR/monitor-shared.log"; then
   exit 1
 fi
 HLS_INDEX="$(curl -sf "$SHARED_WEB/api/v1/channels" | python3 -c 'import json,sys; print(json.load(sys.stdin)["channels"][0]["playback"]["hls"])')"
-if [[ "$HLS_INDEX" != "http://127.0.0.1:${SHARED_HLS_PORT}/test-all/mon/ch1/index.m3u8" ]]; then
+if [[ "$HLS_INDEX" != "http://127.0.0.1:${SHARED_HLS_PORT}/studio/mon/ch1/index.m3u8" ]]; then
   echo "shared hls url $HLS_INDEX" >&2
   exit 1
 fi

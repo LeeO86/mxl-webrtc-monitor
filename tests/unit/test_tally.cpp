@@ -34,7 +34,7 @@ void setPbc(std::vector<std::uint8_t>& body)
     body[1] = static_cast<std::uint8_t>(((body.size() - 2) >> 8) & 0xff);
 }
 
-// Byte vectors from the platform's reference codec (mxl-poc-platform tsl5.py, a1883cb).
+// Byte vectors from the platform's reference codec (`tsl5.py`).
 // Screen 0, UTF-16LE: display 0 LH red, text amber, RH green "Kamera Zürich"; display 1 RH red,
 // brightness 1, U+1F3A5 " Cam 2"; display 254 LH and text green, brightness 2, "þ".
 std::string const kUtf16 =
