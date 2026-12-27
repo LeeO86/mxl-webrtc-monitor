@@ -59,9 +59,7 @@ TEST_CASE("a mirror with the id of its origin: the domain that has the flow wins
     CHECK(mwm::resolveDomain(root.string(), id, flow)->path == (root / "c-mirror").string());
     std::filesystem::create_directories(root / "b-origin" / (flow + ".mxl-flow"));
     CHECK(mwm::resolveDomain(root.string(), id, flow)->path == (root / "b-origin").string());
-    // Both have it: the one that is live stays, the one that gives nothing is left.
-    CHECK(mwm::resolveDomain(root.string(), id, flow, (root / "c-mirror").string())->path == (root / "c-mirror").string());
-    CHECK(mwm::resolveDomain(root.string(), id, flow, "", (root / "b-origin").string())->path == (root / "c-mirror").string());
-    CHECK(mwm::resolveDomain(root.string(), id, flow, "", (root / "c-mirror").string())->path == (root / "b-origin").string());
+    // Both have it: the one that the reader found alive.
+    CHECK(mwm::resolveDomain(root.string(), id, flow, mwm::flowDir((root / "c-mirror").string(), flow))->path == (root / "c-mirror").string());
     std::filesystem::remove_all(root);
 }

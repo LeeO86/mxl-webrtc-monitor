@@ -125,6 +125,11 @@ def write(luma, domain=None, rate=50, size=(192, 108), scan="p", invalid=0, vide
     return writers[-1]
 
 
+def log_count(event):
+    with open(work + "/monitor.log") as text:
+        return text.read().count(f'"event":"{event}"')
+
+
 def end(writer):
     writer.kill()
     writer.wait()
@@ -310,8 +315,25 @@ def back_home(writer):
     return OLD
 
 
+def both_dead(writer):
+    """Dead flows in both directories, then the older one lives again."""
+    end(writer)
+    mirrored = write(NEW, domain=twin)
+    if wait_for(lambda: shows(NEW) and heard(NEW), 10) is None:
+        raise AssertionError("the live flows of the mirror are not used")
+    end(mirrored)
+    if wait_for(lambda: shows(BLACK), 4) is None:
+        raise AssertionError("a dead flow is shown")
+    before = log_count("flow_moved")
+    time.sleep(4)
+    if log_count("flow_moved") != before:
+        raise AssertionError("the reader goes back and forth between two dead flows")
+    write(OLD)
+    return OLD
+
+
 CASES = [pause, deleted, deleted_long, replaced, replaced_slower, replaced_raster, replaced_interlaced, replaced_after_invalid, killed,
-         domain_gone, domain_gone_long, renamed, same_activation, off_on, other_domain, origin_dead, mirror_dead, back_home]
+         domain_gone, domain_gone_long, renamed, same_activation, off_on, other_domain, origin_dead, mirror_dead, back_home, both_dead]
 
 
 # The channel's format after a case that changes it.
@@ -334,7 +356,7 @@ def invalid_grains():
     wrong = sum(not match(luma, OLD) for luma in pictures)
     print(f"every 2nd grain invalid, 5 s: {len(pictures)} pictures, {wrong} of them not the source, states {sorted(states)}, "
           f"missing {metric('missing_grains_total') - missing:.0f}")
-    if wrong or states != {"running"} or len(pictures) < 100:
+    if wrong or states != {"running"} or len(pictures) < 200:
         raise AssertionError("the picture is not stable")
 
 

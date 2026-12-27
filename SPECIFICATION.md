@@ -234,8 +234,9 @@ Repository layout mirrors the siblings (`.github/workflows`, `cmake`, `deploy`,
   shows the slate. `missing_grains_total` counts such grains.
 - Several directories can have the routed domain id (a mirror can carry the id of its
   origin). The one that has the flow on disk is read, an original before a mirror. When
-  its flow gave nothing for 2 s (a killed writer leaves its files), the same flow in
-  another directory is read; a live flow is never left.
+  its flow gives nothing for 1 s (a killed writer leaves its files), the reader looks once
+  a second for the same flow in another directory and changes there if the newest grain
+  or sample is less than 500 ms old (log `flow_moved`); a live flow is never left.
 - The reader runs on its own thread per flow; GStreamer pushes never block the
   reader thread for longer than one grain (bounded `appsrc` queue, leaky: drop
   oldest), so a slow encoder cannot stall MXL reading.
