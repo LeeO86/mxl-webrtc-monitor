@@ -1,5 +1,6 @@
 #include "nmos/connections.hpp"
 
+#include "util/atomicfile.hpp"
 #include "util/jsonutil.hpp"
 #include "util/logging.hpp"
 
@@ -130,23 +131,9 @@ void saveConnections(Config const& cfg, ChannelBook const& book)
     }
     root["channels"] = picojson::value(channels);
     auto const path = connectionsPath(cfg);
-    auto const tmp = path.string() + ".tmp";
+    if (!writeFileAtomic(path.string(), picojson::value(root).serialize()))
     {
-        std::ofstream out(tmp, std::ios::trunc);
-        if (!out)
-        {
-            throw ConfigError("cannot write " + tmp);
-        }
-        out << picojson::value(root).serialize();
-        if (!out)
-        {
-            throw ConfigError("cannot write " + tmp);
-        }
-    }
-    std::filesystem::rename(tmp, path, ec);
-    if (ec)
-    {
-        throw ConfigError("cannot replace " + path.string() + ": " + ec.message());
+        throw ConfigError("cannot write " + path.string());
     }
 }
 } // namespace mwm

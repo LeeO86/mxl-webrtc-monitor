@@ -16,6 +16,7 @@ add_library(mwm-core STATIC
     src/util/uuid.cpp
     src/util/logging.cpp
     src/util/net.cpp
+    src/util/atomicfile.cpp
     src/util/httpclient.cpp
     src/config/config.cpp
     src/config/store.cpp

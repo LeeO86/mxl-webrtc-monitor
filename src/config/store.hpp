@@ -24,7 +24,8 @@ public:
     Config importDocument(std::map<std::string, std::string> const& settings);
 
 private:
-    void persistUnlocked();
+    // Writes the file layer; the caller takes the new settings over only after it worked.
+    static void persist(Config const& cfg, std::map<std::string, std::string> const& file);
 
     mutable std::mutex mu_;
     Config cfg_;

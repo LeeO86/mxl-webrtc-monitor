@@ -1,10 +1,10 @@
 #include "config/store.hpp"
 
+#include "util/atomicfile.hpp"
 #include "util/jsonutil.hpp"
 #include "util/logging.hpp"
 
 #include <filesystem>
-#include <fstream>
 
 namespace mwm
 {
@@ -67,11 +67,12 @@ Config ConfigStore::updateFile(std::map<std::string, std::string> const& patch, 
         global = global || !isRuntimeKey(key);
     }
     auto origin = origin_;
-    cfg_ = loadLayered(file, env_, {}, &origin);
+    auto next = loadLayered(file, env_, {}, &origin);
+    persist(next, file);
+    cfg_ = std::move(next);
     file_ = std::move(file);
     origin_ = std::move(origin);
     restart_ = restart_ || global;
-    persistUnlocked();
     if (restart != nullptr)
     {
         *restart = restart_;
@@ -104,6 +105,7 @@ Config ConfigStore::importDocument(std::map<std::string, std::string> const& set
     {
         next.config_file = configFile;
     }
+    persist(next, filtered);
     file_ = std::move(filtered);
     cfg_ = std::move(next);
     origin_ = std::move(origin);
@@ -111,7 +113,6 @@ Config ConfigStore::importDocument(std::map<std::string, std::string> const& set
     {
         restart_ = true;
     }
-    persistUnlocked();
     return cfg_;
 }
 
@@ -130,27 +131,28 @@ void ConfigStore::replaceFile(std::map<std::string, std::string> const& fileLaye
         global = global || !isRuntimeKey(key);
     }
     auto origin = origin_;
-    cfg_ = loadLayered(fileLayer, env_, {}, &origin);
+    auto next = loadLayered(fileLayer, env_, {}, &origin);
+    persist(next, fileLayer);
+    cfg_ = std::move(next);
     file_ = fileLayer;
     origin_ = std::move(origin);
     restart_ = restart_ || global;
-    persistUnlocked();
 }
 
-void ConfigStore::persistUnlocked()
+void ConfigStore::persist(Config const& cfg, std::map<std::string, std::string> const& file)
 {
-    if (cfg_.config_file.empty())
+    if (cfg.config_file.empty())
     {
         return;
     }
-    std::filesystem::path const path(cfg_.config_file);
+    std::filesystem::path const path(cfg.config_file);
     if (path.has_parent_path())
     {
         std::error_code ec;
         std::filesystem::create_directories(path.parent_path(), ec);
     }
     picojson::object root;
-    for (auto const& [key, value] : file_)
+    for (auto const& [key, value] : file)
     {
         int index = 0;
         std::string field;
@@ -161,10 +163,10 @@ void ConfigStore::persistUnlocked()
         root[key] = picojson::value(value);
     }
     picojson::array channels;
-    for (auto const& channel : cfg_.channels)
+    for (auto const& channel : cfg.channels)
     {
         bool any = false;
-        for (auto const& [key, value] : file_)
+        for (auto const& [key, value] : file)
         {
             (void)value;
             int index = 0;
@@ -199,12 +201,10 @@ void ConfigStore::persistUnlocked()
     {
         root["channels"] = picojson::value(channels);
     }
-    std::ofstream out(path, std::ios::trunc);
-    if (!out)
+    if (!writeFileAtomic(path.string(), picojson::value(root).serialize(true)))
     {
-        throw ConfigError("cannot write config file " + cfg_.config_file);
+        throw ConfigError("cannot write config file " + cfg.config_file);
     }
-    out << picojson::value(root).serialize(true);
-    log::info("config_saved", {{"path", cfg_.config_file}});
+    log::info("config_saved", {{"path", cfg.config_file}});
 }
 } // namespace mwm

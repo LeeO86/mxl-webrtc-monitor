@@ -145,6 +145,7 @@ void validateAnnounceAddress(std::string const& key, std::string const& value);
 
 std::map<std::string, std::string> environmentValues(char const* const* envp);
 std::map<std::string, std::string> loadConfigFile(std::string const& path, std::vector<ChannelSettings>* channels);
+std::map<std::string, std::string> parseConfigFile(std::string const& text, std::vector<ChannelSettings>* channels);
 
 ChannelSettings defaultChannel(int index, Config const& cfg);
 std::string channelKey(int index, std::string const& field);
