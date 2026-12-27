@@ -181,7 +181,7 @@ Repository layout mirrors the siblings (`.github/workflows`, `cmake`, `deploy`,
 
 - On activation: resolve domain → open MXL instance for that domain → open flow
   reader. Each step that fails because something does not exist yet retries with
-  exponential backoff (250 ms → 5 s) while `master_enable` is true. State
+  exponential backoff (250 ms → 1 s) while `master_enable` is true. State
   `waiting` with the reason (`domain_not_found`, `flow_not_found`).
 - A flow that exists but has no new grains is state `no_signal` (not an error).
   The pipeline keeps running with a slate (§5.3) and resumes when grains arrive.
@@ -228,8 +228,14 @@ Repository layout mirrors the siblings (`.github/workflows`, `cmake`, `deploy`,
   pipeline is kept when the format is the same. When the new flow is already there,
   the channel runs again within a few frames. While the flow is gone the channel is
   `waiting` (`flow_not_found`; 1.4.0 kept `no_signal` on the deleted flow) and
-  retries with the backoff (250 ms doubling to 5 s), so after a long gap it can take
-  up to about 5 s.
+  retries with the backoff (250 ms doubling to 1 s).
+- A grain that is invalid, or that the writer skipped (MXL marks it invalid), repeats
+  the last picture. After 500 ms without a good grain the channel is `no_signal` and
+  shows the slate. `missing_grains_total` counts such grains.
+- Several directories can have the routed domain id (a mirror can carry the id of its
+  origin). The one that has the flow on disk is read, an original before a mirror. When
+  its flow gave nothing for 2 s (a killed writer leaves its files), the same flow in
+  another directory is read; a live flow is never left.
 - The reader runs on its own thread per flow; GStreamer pushes never block the
   reader thread for longer than one grain (bounded `appsrc` queue, leaky: drop
   oldest), so a slow encoder cannot stall MXL reading.
@@ -247,7 +253,7 @@ Repository layout mirrors the siblings (`.github/workflows`, `cmake`, `deploy`,
   label of the sender, looked up in the registry), format string (e.g. `1080p50`).
 - Slate when `waiting`, `no_signal`, `unsupported` or `not routed`: static frame with the channel
   label and the state text, at the last known (or default 25p) rate, so the player
-  never stalls.
+  never stalls and the audio, which follows the pictures, goes on.
 
 ### 5.4 Audio processing
 
@@ -257,7 +263,9 @@ Repository layout mirrors the siblings (`.github/workflows`, `cmake`, `deploy`,
   GStreamer `level` element or own computation; sent to the UI over WebSocket, not
   burned into video.
 - Encoded as Opus, 48 kHz stereo, configurable bitrate (default 128 kbit/s).
-- If no audio is routed, the channel is video-only (silence is not encoded).
+- If no audio was routed yet, the channel is video-only (silence is not encoded). A
+  stream that has an audio track keeps it, silent, when the audio receiver is switched
+  off, so the picture is not interrupted.
 - ANC/data receivers are not exposed in v1.
 
 ### 5.5 Encoding
@@ -534,6 +542,8 @@ is not part of v1.
 | `grains_read_total` | counter | channel (grains: an interlaced flow's fields) |
 | `grains_dropped_total` | counter | channel, reason (queue_full, too_late) |
 | `resyncs_total` | counter | channel (about one per grain while a channel stays too late) |
+| `missing_grains_total` | counter | channel (video grains without a picture: skipped by the writer, invalid or not read in time) |
+| `flow_reopens_total` | counter | channel, kind (video/audio): the flow was made again under its id |
 | `read_lag_grains` | gauge | channel (grains: an interlaced flow's fields) |
 | `encode_fps` | gauge | channel |
 | `encode_latency_seconds` | histogram | channel, encoder |
@@ -610,6 +620,10 @@ scraped separately.
   with tff and bff writers that decodes the preview (frame rate, first field, woven
   field order) and a flow whose definition does not fit its grains (`unsupported`,
   then running when the flow is re-created).
+- Sources that pause, stop, disappear or are replaced (`tests/integration/reopen.py`): each
+  case decodes the channel's stream and reads its meters, and expects the new picture and
+  level within 3 s, no old picture or level after 2 s without a source, and no black
+  picture while every second grain is invalid.
 - Hardware check (documented, not in CI): NVENC on A4000 and L4, 4 and 16 channels,
   browser playback via WebRTC from an operator desk, HLS fallback with UDP blocked.
 

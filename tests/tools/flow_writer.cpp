@@ -84,6 +84,10 @@ int main(int argc, char** argv)
         std::cerr << "scan is p, tff or bff\n";
         return 2;
     }
+    // Flat picture with this 10-bit luma, and audio at luma/1000 of full scale; 0 (default) is the bar and 0.2.
+    int const luma = argc > 10 ? std::atoi(argv[10]) : 0;
+    // Every n-th grain is marked invalid (0: none). -n: only the first n grains are valid.
+    int const invalidEvery = argc > 11 ? std::atoi(argv[11]) : 0;
     if (fields && height % 2 != 0)
     {
         ++height;
@@ -124,6 +128,7 @@ int main(int argc, char** argv)
     mxlRational audioRate{48000, 1};
     int const samplesPerFrame = 48000 / static_cast<int>(videoRate.numerator);
     auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+    float const level = luma == 0 ? 0.2f : static_cast<float>(luma) / 1000.f;
     int frameNumber = 0;
     std::cout << "writing " << scan << " " << videoId << " and " << audioId << " for " << seconds << "s\n";
     while (std::chrono::steady_clock::now() < deadline)
@@ -138,14 +143,22 @@ int main(int argc, char** argv)
                 int const order = static_cast<int>(index & 1u);
                 fillField(frame.data(), width, height, order ^ (bff ? 1 : 0), order);
             }
-            else
+            else if (luma == 0)
             {
                 mwm::fillV210Bar(frame.data(), width, height, frameNumber);
             }
+            else if (frameNumber == 0)
+            {
+                for (int row = 0; row < height; ++row)
+                {
+                    fillLine(frame.data() + mwm::v210Stride(width) * static_cast<std::size_t>(row), width, static_cast<std::uint32_t>(luma));
+                }
+            }
             auto const n = std::min(frame.size(), static_cast<std::size_t>(grain.grainSize));
             std::memcpy(payload, frame.data(), n);
-            grain.flags = 0;
-            grain.validSlices = grain.totalSlices;
+            bool const invalid = invalidEvery > 0 ? frameNumber % invalidEvery == 0 : invalidEvery < 0 && frameNumber >= -invalidEvery;
+            grain.flags = invalid ? MXL_GRAIN_FLAG_INVALID : 0;
+            grain.validSlices = invalid ? 0 : grain.totalSlices;
             mxlFlowWriterCommitGrain(video, &grain);
         }
         auto const sampleEnd = mxlIndexToTimestamp(&videoRate, index + 1);
@@ -174,7 +187,7 @@ int main(int argc, char** argv)
                             for (std::size_t i = 0; i < take; ++i)
                             {
                                 float const phase = static_cast<float>((frameNumber * samplesPerFrame + static_cast<int>(filled + i)) % 48) / 48.f;
-                                dst[i] = (ch == 0 ? 0.2f : 0.1f) * (phase < 0.5f ? 1.f : -1.f);
+                                dst[i] = (ch == 0 ? 1.f : 0.5f) * level * (phase < 0.5f ? 1.f : -1.f);
                             }
                             filled += take;
                         }

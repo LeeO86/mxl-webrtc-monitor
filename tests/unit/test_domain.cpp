@@ -41,3 +41,27 @@ TEST_CASE("domain scan uses id and accepts mirror domains")
     CHECK_FALSE(mwm::resolveDomain(root.string(), "cccccccc-cccc-4ccc-8ccc-cccccccccccc").has_value());
     std::filesystem::remove_all(root);
 }
+
+TEST_CASE("a mirror with the id of its origin: the domain that has the flow wins")
+{
+    auto const root = std::filesystem::temp_directory_path() / "mwm-domain-same-id";
+    std::filesystem::remove_all(root);
+    std::string const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    std::string const flow = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    for (auto const* name : {"a-mirror", "b-origin", "c-mirror"})
+    {
+        std::filesystem::create_directories(root / name);
+        std::ofstream(root / name / "domain_def.json") << "{\"id\":\"" << id << "\"" << (name[0] == 'b' ? "" : ",\"x-mxl-fabrics-agent\":{\"mirror\":true}") << "}";
+    }
+    // No domain has the flow yet: the original.
+    CHECK(mwm::resolveDomain(root.string(), id, flow)->path == (root / "b-origin").string());
+    std::filesystem::create_directories(root / "c-mirror" / (flow + ".mxl-flow"));
+    CHECK(mwm::resolveDomain(root.string(), id, flow)->path == (root / "c-mirror").string());
+    std::filesystem::create_directories(root / "b-origin" / (flow + ".mxl-flow"));
+    CHECK(mwm::resolveDomain(root.string(), id, flow)->path == (root / "b-origin").string());
+    // Both have it: the one that is live stays, the one that gives nothing is left.
+    CHECK(mwm::resolveDomain(root.string(), id, flow, (root / "c-mirror").string())->path == (root / "c-mirror").string());
+    CHECK(mwm::resolveDomain(root.string(), id, flow, "", (root / "b-origin").string())->path == (root / "c-mirror").string());
+    CHECK(mwm::resolveDomain(root.string(), id, flow, "", (root / "c-mirror").string())->path == (root / "b-origin").string());
+    std::filesystem::remove_all(root);
+}

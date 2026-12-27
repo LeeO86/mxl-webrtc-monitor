@@ -16,8 +16,10 @@ std::vector<DomainInfo> scanDomains(std::string const& root)
     {
         return found;
     }
-    for (auto const& entry : std::filesystem::directory_iterator(root))
+    // Without exceptions: the root can go away while it is read.
+    for (auto it = std::filesystem::directory_iterator(root, ec); !ec && it != std::filesystem::directory_iterator(); it.increment(ec))
     {
+        auto const& entry = *it;
         std::error_code entryEc;
         if (!entry.is_directory(entryEc))
         {
@@ -57,15 +59,26 @@ std::vector<DomainInfo> scanDomains(std::string const& root)
     return found;
 }
 
-std::optional<DomainInfo> resolveDomain(std::string const& root, std::string const& id)
+std::optional<DomainInfo> resolveDomain(std::string const& root, std::string const& id, std::string const& flowId, std::string const& keep,
+    std::string const& avoid)
 {
+    std::optional<DomainInfo> best;
+    int bestRank = -1;
     for (auto const& domain : scanDomains(root))
     {
-        if (domain.id == id)
+        if (domain.id != id)
         {
-            return domain;
+            continue;
+        }
+        std::error_code ec;
+        bool const hasFlow = !flowId.empty() && std::filesystem::exists(std::filesystem::path(domain.path) / (flowId + ".mxl-flow"), ec);
+        int const rank = (hasFlow ? 4 : 0) + (hasFlow && domain.path == keep ? 8 : 0) + (domain.path == avoid ? 0 : 2) + (domain.mirror ? 0 : 1);
+        if (rank > bestRank)
+        {
+            best = domain;
+            bestRank = rank;
         }
     }
-    return std::nullopt;
+    return best;
 }
 } // namespace mwm

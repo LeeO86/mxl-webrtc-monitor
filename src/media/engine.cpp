@@ -282,6 +282,17 @@ private:
         audioPath_.clear();
     }
 
+    // Two directories can have the same domain id (an origin and a mirror, when a source moves to or from
+    // this host), and a killed writer leaves its flow in one of them. A flow that gave nothing for 2 s is
+    // left for the same flow in another directory; `avoid` keeps the directory that was left.
+    void leaveDeadDomain(mxlFlowReader reader, std::string const& path, std::chrono::steady_clock::time_point lastLive, std::string& avoid)
+    {
+        if (reader != nullptr && std::chrono::steady_clock::now() - lastLive > std::chrono::seconds(2))
+        {
+            avoid = path;
+        }
+    }
+
     bool openInstance(std::string const& path, mxlInstance& instance, std::string& currentPath)
     {
         if (instance != nullptr && currentPath == path)
@@ -328,6 +339,7 @@ private:
         sinkBuffers_.store(0);
         videoFrames_ = 0;
         audioSamplesPushed_ = 0;
+        gst_buffer_replace(&lastPicture_, nullptr);
     }
 
     std::string encoderName(bool allowNvenc) const
@@ -376,6 +388,7 @@ private:
             vsrc_ = nullptr;
             asrc_ = nullptr;
             overlay_ = nullptr;
+            gst_buffer_replace(&lastPicture_, nullptr); // it has the old preview size
         }
         auto const encoder = encoderName(allowNvenc && !wantX264_);
         int const fps = std::max(1, (format.rateNum + format.rateDen / 2) / std::max(format.rateDen, 1));
@@ -745,6 +758,26 @@ private:
         }
         convert(map.data);
         gst_buffer_unmap(buffer, &map);
+        // Kept for repeatPicture(); an element that draws into the picture (textoverlay) works on a copy.
+        gst_buffer_replace(&lastPicture_, buffer);
+        return pushBuffer(buffer);
+    }
+
+    // The last picture again, for a frame whose grain is missing or invalid: the stream goes on at the
+    // frame rate without a black flash.
+    bool repeatPicture()
+    {
+        std::lock_guard const lock{pipeMu_};
+        if (vsrc_ == nullptr || lastPicture_ == nullptr)
+        {
+            return false;
+        }
+        return pushBuffer(gst_buffer_copy(lastPicture_));
+    }
+
+    // Times and pushes a picture (takes the buffer). Under pipeMu_.
+    bool pushBuffer(GstBuffer* buffer)
+    {
         int const den = std::max(videoFormat_.rateDen, 1);
         int const num = std::max(videoFormat_.rateNum, 1);
         GST_BUFFER_PTS(buffer) = gst_util_uint64_scale(videoFrames_, GST_SECOND * static_cast<std::uint64_t>(den), static_cast<std::uint64_t>(num));
@@ -828,7 +861,7 @@ private:
                 rateBytes_ = bytes;
             }
         }
-        book_.setCounters(index_, grainsRead_.load(), droppedQueue_.load(), droppedLate_.load(), resyncs_.load(), lag, fps, bitrate);
+        book_.setCounters(index_, grainsRead_.load(), droppedQueue_.load(), droppedLate_.load(), resyncs_.load(), missingGrains_.load(), lag, fps, bitrate);
         // One or two buffers pass before the RTSP sink blocks for its RECORD; more mean it publishes.
         bool const publishing = sinkBuffers_.load() >= 3;
         if (publishing)
@@ -846,8 +879,22 @@ private:
         std::vector<std::uint8_t> slate;
         std::uint64_t lastIndex = 0;
         bool haveIndex = false;
+        std::optional<std::uint64_t> lastGrainSeen; // newest grain taken from the open reader, valid or not
         std::string unsupportedKey; // flow, format and reason last logged as unsupported: one log line and count each
         auto lastGood = std::chrono::steady_clock::now() - std::chrono::seconds(5);
+        // Without a good grain the last picture stays for 500 ms (a lost or invalid grain is no black
+        // flash), then black says that the source is gone.
+        auto const recentGood = [&] { return std::chrono::steady_clock::now() - lastGood < std::chrono::milliseconds(500); };
+        auto const pushSlate = [&] {
+            ensureSlate(format, slate);
+            pushVideo(slate.data(), slate.size(), format);
+        };
+        auto const holdOrSlate = [&] {
+            if (!recentGood() || !repeatPicture())
+            {
+                pushSlate();
+            }
+        };
         while (running_.load())
         {
             if (drainBus())
@@ -857,7 +904,9 @@ private:
             auto const route = book_.route(index_, LegKind::Video);
             auto const settings = book_.settings(index_);
             auto const audioRoute = book_.route(index_, LegKind::Audio);
-            bool const wantAudio = audioRoute.master_enable && !audioRoute.flow_id.empty();
+            // Without routed audio the stream has no audio track. Once it has one it keeps it (silent):
+            // a rebuilt stream would interrupt the picture when only the audio receiver is switched off.
+            bool const wantAudio = (audioRoute.master_enable && !audioRoute.flow_id.empty()) || pipeAudio_;
             bool built = buildPipeline(format, settings, wantAudio, true);
             if (!built && wantX264_)
             {
@@ -872,21 +921,16 @@ private:
             {
                 book_.setProbe(index_, LegKind::Video, false, false, false, "");
                 closeVideo();
-                ensureSlate(format, slate);
-                pushVideo(slate.data(), slate.size(), format);
-                publishCounters(0);
-                sleepMs(40, route, LegKind::Video);
+                pushFor(40, route, format, pushSlate);
                 continue;
             }
-            auto const domain = resolveDomain(cfg_.mxl_domain_scan_path, route.domain_id);
+            leaveDeadDomain(videoReader_, videoPath_, std::max(lastGood, videoOpenedAt_), videoAvoid_);
+            auto const domain = resolveDomain(cfg_.mxl_domain_scan_path, route.domain_id, route.flow_id, recentGood() ? videoPath_ : std::string{}, videoAvoid_);
             if (!domain)
             {
                 book_.setProbe(index_, LegKind::Video, false, false, false, "domain_not_found");
                 closeVideo();
-                ensureSlate(format, slate);
-                pushVideo(slate.data(), slate.size(), format);
-                publishCounters(0);
-                sleepMs(backoffMs(attempt++), route, LegKind::Video);
+                pushFor(backoffMs(attempt++), route, format, pushSlate);
                 continue;
             }
             if (videoInstance_ != nullptr && videoPath_ != domain->path && videoReader_ != nullptr)
@@ -904,7 +948,7 @@ private:
             if (!openInstance(domain->path, videoInstance_, videoPath_) || videoInstance_ == nullptr)
             {
                 book_.setProbe(index_, LegKind::Video, false, false, false, "domain_not_found");
-                sleepMs(backoffMs(attempt++), route, LegKind::Video);
+                pushFor(backoffMs(attempt++), route, format, pushSlate);
                 continue;
             }
             if (videoReader_ == nullptr)
@@ -914,13 +958,15 @@ private:
                 {
                     videoReader_ = nullptr;
                     book_.setProbe(index_, LegKind::Video, true, false, false, "flow_not_found");
-                    ensureSlate(format, slate);
-                    pushVideo(slate.data(), slate.size(), format);
-                    publishCounters(0);
-                    sleepMs(backoffMs(attempt++), route, LegKind::Video);
+                    pushFor(backoffMs(attempt++), route, format, pushSlate);
                     continue;
                 }
                 videoFlow_ = route.flow_id;
+                // Indexes of the flow before say nothing about this one.
+                haveIndex = false;
+                lastGrainSeen.reset();
+                videoOpenedAt_ = std::chrono::steady_clock::now();
+                lastGood = std::chrono::steady_clock::now() - std::chrono::seconds(5);
                 auto const def = readFlowDef(videoInstance_, route.flow_id);
                 auto const parsed = parseVideoDef(def);
                 if (parsed.signature() != format.signature())
@@ -957,6 +1003,7 @@ private:
                     if (mxlFlowReaderGetGrainNonBlocking(videoReader_, runtime.headIndex + 1, &probe, &probePayload) == MXL_ERR_FLOW_INVALID)
                     {
                         log::info("flow_reopen", {{"channel", std::to_string(index_)}, {"kind", "video"}, {"flow", route.flow_id}});
+                        book_.countReopen(index_, LegKind::Video);
                         mxlReleaseFlowReader(videoInstance_, videoReader_);
                         videoReader_ = nullptr;
                         videoFlow_.clear();
@@ -966,11 +1013,8 @@ private:
                         continue;
                     }
                 }
-                book_.setProbe(index_, LegKind::Video, true, true, false, "");
-                ensureSlate(format, slate);
-                pushVideo(slate.data(), slate.size(), format);
-                publishCounters(0);
-                sleepMs(static_cast<int>(std::min<std::uint64_t>(frameNs / 1000000ULL, 80)), route, LegKind::Video);
+                book_.setProbe(index_, LegKind::Video, true, true, recentGood(), "");
+                pushFor(static_cast<int>(std::min<std::uint64_t>(frameNs / 1000000ULL, 80)), route, format, holdOrSlate);
                 continue;
             }
             // MXL 218ddaa stores an interlaced flow as one field per grain at twice the definition's
@@ -1004,10 +1048,7 @@ private:
                 mxlReleaseFlowReader(videoInstance_, videoReader_);
                 videoReader_ = nullptr;
                 videoFlow_.clear();
-                ensureSlate(format, slate);
-                pushVideo(slate.data(), slate.size(), format);
-                publishCounters(0);
-                sleepMs(200, route, LegKind::Video);
+                pushFor(200, route, format, pushSlate);
             };
             if (!rateProblem.empty())
             {
@@ -1033,7 +1074,7 @@ private:
             }
             if (index > headUnit)
             {
-                book_.setProbe(index_, LegKind::Video, true, true, std::chrono::steady_clock::now() - lastGood < std::chrono::milliseconds(500), "");
+                book_.setProbe(index_, LegKind::Video, true, true, recentGood(), "");
                 auto const lastGrain = firstGrainOfUnit(haveIndex ? lastIndex : target, layout.fields) + unitGrains - 1;
                 publishCounters(head > lastGrain ? static_cast<double>(head - lastGrain) : 0.0);
                 sleepMs(5, route, LegKind::Video);
@@ -1089,7 +1130,7 @@ private:
                 // once per frame period: each picture advances the stream by one frame, and more would
                 // run its timestamps ahead of real time (the stall of 1.4.0) and ask the audio for too much.
                 auto const steadyNs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-                bool const recent = std::chrono::steady_clock::now() - lastGood < std::chrono::milliseconds(500);
+                bool const recent = recentGood();
                 book_.setProbe(index_, LegKind::Video, true, true, recent, "");
                 if (!recent && steadyNs - lastPushNs_.load() >= static_cast<std::int64_t>(frameNs))
                 {
@@ -1119,17 +1160,23 @@ private:
             lastIndex = index;
             haveIndex = true;
             bool valid = true;
-            for (std::uint64_t i = 0; i < needed; ++i)
+            std::uint64_t missing = 0;
+            for (std::uint64_t i = 0; i < unitGrains; ++i)
             {
-                valid = valid && (grains[i].flags & MXL_GRAIN_FLAG_INVALID) == 0 && grains[i].validSlices == grains[i].totalSlices;
+                bool const good = payloads[i] != nullptr && (grains[i].flags & MXL_GRAIN_FLAG_INVALID) == 0 && grains[i].validSlices == grains[i].totalSlices;
+                missing += good ? 0 : 1;
+                valid = valid && (good || i >= needed);
             }
             std::uint64_t const lastGrain = firstGrain + unitGrains - 1;
+            // MXL marks the grains a writer skipped as invalid; those jumped over here were never read.
+            missing += lastGrainSeen && firstGrain > *lastGrainSeen ? firstGrain - *lastGrainSeen - 1 : 0;
+            missingGrains_.fetch_add(missing);
+            lastGrainSeen = lastGrain;
             double const lag = head > lastGrain ? static_cast<double>(head - lastGrain) : 0.0;
             if (!valid)
             {
-                book_.setProbe(index_, LegKind::Video, true, true, false, "");
-                ensureSlate(format, slate);
-                pushVideo(slate.data(), slate.size(), format);
+                book_.setProbe(index_, LegKind::Video, true, true, recentGood(), "");
+                holdOrSlate();
                 publishCounters(lag);
                 continue;
             }
@@ -1155,6 +1202,38 @@ private:
         }
     }
 
+    // Calls `push` at the stream's frame rate for `ms`, or until the video route changes. The audio
+    // follows the pushed pictures, so a channel without video needs them in time to keep its sound.
+    template <typename Push>
+    void pushFor(int ms, LegRoute const& route, VideoFormat const& format, Push const& push)
+    {
+        auto const frame = std::chrono::nanoseconds(1000000000LL * std::max(format.rateDen, 1) / std::max(format.rateNum, 1));
+        auto const until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+        while (running_.load())
+        {
+            auto const now = std::chrono::steady_clock::now();
+            if (now - pushAt_ > std::chrono::milliseconds(200))
+            {
+                pushAt_ = now;
+            }
+            for (; pushAt_ <= now; pushAt_ += frame)
+            {
+                push();
+            }
+            publishCounters(0);
+            if (now >= until)
+            {
+                return;
+            }
+            sleepMs(5, route, LegKind::Video);
+            auto const current = book_.route(index_, LegKind::Video);
+            if (current.master_enable != route.master_enable || current.domain_id != route.domain_id || current.flow_id != route.flow_id)
+            {
+                return;
+            }
+        }
+    }
+
     void ensureSlate(VideoFormat const& format, std::vector<std::uint8_t>& slate)
     {
         auto const bytes = v210FrameBytes(format.width, format.height);
@@ -1163,6 +1242,13 @@ private:
             slate.assign(bytes, 0);
             fillV210Black(slate.data(), format.width, format.height);
         }
+    }
+
+    // The meters show nothing while nothing is read: the last level would look live.
+    void clearLevels()
+    {
+        std::vector<double> const none(static_cast<std::size_t>(std::max(audioChannels_, 0)), -120.0);
+        book_.setLevels(index_, none, none);
     }
 
     void audioLoop()
@@ -1178,15 +1264,20 @@ private:
                 book_.setProbe(index_, LegKind::Audio, false, false, false, "");
                 closeAudio();
                 audioChannels_ = 0;
+                clearLevels();
                 audioCursor_.reset();
+                pushSilence(audioDue());
                 sleepMs(40, route, LegKind::Audio);
                 continue;
             }
-            auto const domain = resolveDomain(cfg_.mxl_domain_scan_path, route.domain_id);
+            bool const live = std::chrono::steady_clock::now() - audioHeadAt_ < std::chrono::milliseconds(500);
+            leaveDeadDomain(audioReader_, audioPath_, std::max(audioHeadAt_, audioOpenedAt_), audioAvoid_);
+            auto const domain = resolveDomain(cfg_.mxl_domain_scan_path, route.domain_id, route.flow_id, live ? audioPath_ : std::string{}, audioAvoid_);
             if (!domain)
             {
                 book_.setProbe(index_, LegKind::Audio, false, false, false, "domain_not_found");
                 closeAudio();
+                clearLevels();
                 audioCursor_.reset();
                 pushSilence(audioDue());
                 sleepMs(backoffMs(attempt++), route, LegKind::Audio);
@@ -1218,12 +1309,14 @@ private:
                 {
                     audioReader_ = nullptr;
                     book_.setProbe(index_, LegKind::Audio, true, false, false, "flow_not_found");
+                    clearLevels();
                     pushSilence(audioDue());
                     sleepMs(backoffMs(attempt++), route, LegKind::Audio);
                     continue;
                 }
                 audioFlow_ = route.flow_id;
                 audioHeadSeen_ = MXL_UNDEFINED_INDEX;
+                audioOpenedAt_ = std::chrono::steady_clock::now();
                 audioCursor_.reset();
                 auto const parsed = parseAudioDef(readFlowDef(audioInstance_, route.flow_id));
                 audioChannels_ = parsed.channels;
@@ -1269,6 +1362,7 @@ private:
                     if (mxlFlowReaderGetSamplesNonBlocking(audioReader_, runtime.headIndex + 1, 1, &probe) == MXL_ERR_FLOW_INVALID)
                     {
                         log::info("flow_reopen", {{"channel", std::to_string(index_)}, {"kind", "audio"}, {"flow", route.flow_id}});
+                        book_.countReopen(index_, LegKind::Audio);
                         mxlReleaseFlowReader(audioInstance_, audioReader_);
                         audioReader_ = nullptr;
                         audioFlow_.clear();
@@ -1281,6 +1375,7 @@ private:
                     }
                 }
                 book_.setProbe(index_, LegKind::Audio, true, true, false, "");
+                clearLevels();
                 audioCursor_.reset();
                 audioWaitSince_.reset();
                 pushSilence(due);
@@ -1375,10 +1470,14 @@ private:
     mxlFlowReader videoReader_ = nullptr;
     std::string videoPath_;
     std::string videoFlow_;
+    std::string videoAvoid_; // see leaveDeadDomain()
+    std::chrono::steady_clock::time_point videoOpenedAt_{};
     mxlInstance audioInstance_ = nullptr;
     mxlFlowReader audioReader_ = nullptr;
     std::string audioPath_;
     std::string audioFlow_;
+    std::string audioAvoid_;
+    std::chrono::steady_clock::time_point audioOpenedAt_{};
     std::uint64_t audioHeadSeen_ = MXL_UNDEFINED_INDEX;           // audio head at the last pass
     std::chrono::steady_clock::time_point audioHeadAt_{};         // when it last moved
     std::chrono::steady_clock::time_point audioProbeAt_{};        // last stale-flow check (1.4.1)
@@ -1387,6 +1486,7 @@ private:
     GstElement* pipeline_ = nullptr;
     GstElement* vsrc_ = nullptr;
     GstElement* asrc_ = nullptr;
+    GstBuffer* lastPicture_ = nullptr; // the picture pushed last, without the overlay
     // The picture appsrc carries: preview size, NV12 for NVENC, I420 for x264.
     int previewW_ = 0;
     int previewH_ = 0;
@@ -1412,9 +1512,11 @@ private:
     std::atomic<std::uint64_t> droppedQueue_{0};
     std::atomic<std::uint64_t> droppedLate_{0};
     std::atomic<std::uint64_t> resyncs_{0};
+    std::atomic<std::uint64_t> missingGrains_{0};
     std::atomic<std::uint64_t> alignTimestamp_{0};
     std::atomic<std::int64_t> alignAtNs_{0}; // steady time of the last alignment (live video only)
     std::atomic<int> frameSamples_{1920};
+    std::chrono::steady_clock::time_point pushAt_{}; // when pushFor() owes the next picture
     std::chrono::steady_clock::time_point rateTick_{};
     std::uint64_t rateFrames_ = 0;
     std::uint64_t rateBytes_ = 0;
