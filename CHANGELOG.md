@@ -1,5 +1,23 @@
 # Changelog
 
+## [Unreleased]
+
+Sources with gaps, and channels without video. No setting changes are needed.
+
+### Fixes
+
+- **No more black flashes from missing or invalid grains.** Every grain that the source marked invalid, or that its writer skipped, was shown as a black picture (a source with every second grain invalid: half of the pictures black). The last picture now stays for up to 500 ms, then black and `no_signal` say that the source is gone.
+- **Sound without video.** The audio follows the pictures of the stream. While the video flow was missing (`waiting`), only one picture per try was sent, and the channel's sound was gone; with the video receiver switched off after a 50p source, the sound had gaps. Black pictures now go out at the full frame rate.
+- **Switching the audio receiver off no longer interrupts the picture.** The stream was built again without its audio track (about 5 s without a picture). It now keeps the track, silent.
+- **The meters go to zero when the audio stops.** They showed the last level for ever.
+- **A source that comes back after a long time is shown within 3 s**: the pause between two tries is at most 1 s (was 5 s).
+- **Two directories with the same domain id** (a mirror can carry the id of its origin): the one with the routed flow is read, an original before a mirror. When its flow gives nothing for 1 s, the monitor takes the same flow from another directory, if it is live there.
+- Flow files that another tool copied (invalid for MXL) are opened again at most every 2 s, not at every frame.
+- **A request with very deep JSON could end the process.** JSON with more than 64 open brackets is refused (400).
+- **Many open connections on the web port that send nothing no longer take `/livez`, `/readyz` and the web UI away.** (The NMOS port has no such limit yet.) A connection without a request is closed after 10 s, and at most 256 requests (the oldest is closed) and 256 UI clients are open at a time. A request body is at most 16 MiB.
+- New metrics: `mxl_webrtc_monitor_missing_grains_total{channel}` and `mxl_webrtc_monitor_flow_reopens_total{channel,kind}`.
+- New `tests/integration/reopen.py` (CI): 21 cases that decode the channel's stream and read its meters.
+
 ## 1.4.3
 
 ### Fixes

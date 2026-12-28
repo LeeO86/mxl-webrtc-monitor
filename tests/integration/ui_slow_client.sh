@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A web UI client that stops reading /api/v1/events (a sleeping laptop, a frozen tab) must not
 # stop the updates of the other UI clients, must not delay /livez, must be dropped, and SIGTERM
-# must still exit 143 in time. Before 1.4.3 the main loop waited in send() for that client.
+# must still exit 143 in time. Many connections that send nothing must not take /livez away. Before 1.4.3 the main loop waited in send() for that client.
 #
 #   tests/integration/ui_slow_client.sh build/mxl-webrtc-monitor
 set -euo pipefail
@@ -22,7 +22,7 @@ export PATH="$(dirname "$MEDIAMTX"):$PATH"
 mkdir -p "$WORK/mxl" "$WORK/state"
 # 16 channels make each event update a few KB, so a client that does not read fills its socket
 # buffers within seconds.
-MXL_DOMAIN_SCAN_PATH="$WORK/mxl" \
+(ulimit -n 1024; MXL_DOMAIN_SCAN_PATH="$WORK/mxl" \
   MONITOR_CHANNELS=16 \
   HOST_ID=ui-slow \
   NMOS_ENABLE=false \
@@ -39,7 +39,7 @@ MXL_DOMAIN_SCAN_PATH="$WORK/mxl" \
   STATE_DIR="$WORK/state" \
   SHUTDOWN_TIMEOUT_S=8 \
   LOG_LEVEL=info \
-  "$BIN" > "$WORK/gw.log" 2>&1 &
+  exec "$BIN" > "$WORK/gw.log" 2>&1) &
 GW=$!
 for _ in $(seq 1 40); do
   curl --noproxy "*" -fsS "http://127.0.0.1:${WEB_PORT}/livez" >/dev/null 2>&1 && break
@@ -48,7 +48,7 @@ done
 if ! kill -0 "$GW" 2>/dev/null; then echo "monitor did not start" >&2; cat "$WORK/gw.log" >&2; exit 1; fi
 
 python3 - "$WEB_PORT" "$GW" "$WORK/gw.log" <<'PY'
-import base64, os, signal, socket, sys, time, urllib.request
+import base64, os, resource, signal, socket, sys, time, urllib.request
 
 port, gw, log = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
 http = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # no proxy for 127.0.0.1
@@ -93,6 +93,18 @@ gap = max(worst_gap, time.time() - last_data)
 print("normal client: longest gap between updates %.2f s; slowest /livez %.3f s" % (gap, worst_livez))
 dropped = '"ui_client_dropped"' in open(log).read()
 print("stuck client dropped:", dropped)
+# 1100 connections that send nothing, with a limit of 1024 open files (below): the oldest are closed, /livez answers.
+_, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+resource.setrlimit(resource.RLIMIT_NOFILE, (min(hard, 4096), hard))
+idle = []
+for i in range(1100):
+    idle.append(socket.create_connection(("127.0.0.1", port), 5))
+    if i % 20 == 0:
+        time.sleep(0.05)
+t0 = time.time()
+http.open("http://127.0.0.1:%d/livez" % port, timeout=5).read()
+idle_livez = time.time() - t0
+print("/livez with %d idle connections: %.3f s" % (len(idle), idle_livez))
 # SIGTERM while the stuck client is still open: the monitor must exit within 25 s (before the fix
 # it waited for that client for ever)
 os.kill(gw, signal.SIGTERM)
@@ -111,7 +123,7 @@ else:
     sys.exit(1)
 print("SIGTERM handled in %.1f s" % (time.time() - t0))
 stuck.close()
-sys.exit(0 if gap < 2.0 and worst_livez < 0.1 and dropped else 1)
+sys.exit(0 if gap < 2.0 and worst_livez < 0.1 and dropped and idle_livez < 1 else 1)
 PY
 
 

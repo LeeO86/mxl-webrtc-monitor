@@ -44,9 +44,8 @@ TEST_CASE("reader backoff")
     CHECK(mwm::backoffMs(0) == 250);
     CHECK(mwm::backoffMs(1) == 500);
     CHECK(mwm::backoffMs(2) == 1000);
-    CHECK(mwm::backoffMs(4) == 4000);
-    CHECK(mwm::backoffMs(5) == 5000);
-    CHECK(mwm::backoffMs(8) == 5000);
+    CHECK(mwm::backoffMs(3) == 1000);
+    CHECK(mwm::backoffMs(1000) == 1000);
 }
 
 TEST_CASE("format strings")

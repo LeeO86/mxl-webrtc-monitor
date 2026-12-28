@@ -148,13 +148,18 @@ alive() {
     exit 1
   fi
 }
+# The Node API answers before every receiver is in it: wait for video and audio of the five channels.
+all_receivers() {
+  curl -sf "http://127.0.0.1:${NMOS_PORT}/x-nmos/node/v1.3/receivers" >"$1" 2>/dev/null &&
+    [[ "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$1")" -eq 10 ]]
+}
 for _ in $(seq 1 80); do
   alive
   api /livez >/dev/null 2>&1 && break
   sleep 0.25
 done
 for _ in $(seq 1 80); do
-  curl -sf "http://127.0.0.1:${NMOS_PORT}/x-nmos/node/v1.3/receivers" >"$WORKDIR/receivers.json" 2>/dev/null && break
+  all_receivers "$WORKDIR/receivers.json" && break
   sleep 0.25
 done
 
@@ -420,7 +425,8 @@ recover_after() {
 restart_fixed() {
   writer "$SHORT_FIXED" 20000000-0000-4000-8000-000000000008 tff writer-short-fixed2.log
 }
-recover_after "$FIXED_WRITER" "$DOMAIN/$SHORT_FIXED.mxl-flow" 1 1 restart_fixed
+# No flow_reopen line when a scan looks just while the new writer rewrites domain_def.json.
+recover_after "$FIXED_WRITER" "$DOMAIN/$SHORT_FIXED.mxl-flow" 0 1 restart_fixed
 check_eq "$(grep -c '"event":"pipeline_playing","channel":"5"' "$WORKDIR/monitor.log")" "$builds5" "ch5 pipeline builds (same format, no rebuild)"
 expect 5 same-id 136 200 80
 
@@ -449,7 +455,7 @@ MONITOR_PID=$!
 PIDS+=("$MONITOR_PID")
 for _ in $(seq 1 80); do
   alive
-  curl -sf "http://127.0.0.1:${NMOS_PORT}/x-nmos/node/v1.3/receivers" >"$WORKDIR/receivers2.json" 2>/dev/null && break
+  all_receivers "$WORKDIR/receivers2.json" && break
   sleep 0.25
 done
 RX1="$(python3 -c 'import json,sys; print(next(r["id"] for r in json.load(open(sys.argv[1])) if r["label"] == "Monitor 1 Video"))' "$WORKDIR/receivers2.json")"

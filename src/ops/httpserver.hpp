@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -48,6 +49,7 @@ private:
     struct WsClient;
     void acceptLoop();
     void handleConnection(int fd);
+    void forgetRequest(int fd);
     void serveWebSocket(WsClient& client);
 
     HttpHandler handler_;
@@ -55,6 +57,8 @@ private:
     int listenFd_ = -1;
     std::atomic<bool> running_{false};
     std::thread thread_;
+    std::mutex requestsMu_;
+    std::deque<int> requests_; // connections that wait for a request or are being answered, oldest first
     std::mutex clientsMu_;
     std::vector<std::shared_ptr<WsClient>> clients_;
 };

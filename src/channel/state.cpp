@@ -63,17 +63,8 @@ int backoffMs(int attempt)
     {
         attempt = 0;
     }
-    int shift = attempt;
-    if (shift > 5)
-    {
-        shift = 5;
-    }
-    int ms = 250 << shift;
-    if (ms > 5000)
-    {
-        ms = 5000;
-    }
-    return ms;
+    // 250, 500, 1000 ms: a source that comes back after a long time is shown within 3 s.
+    return 250 << (attempt > 2 ? 2 : attempt);
 }
 
 std::string formatString(int height, bool interlaced, std::int64_t rateNum, std::int64_t rateDen)

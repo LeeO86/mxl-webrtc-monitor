@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cctype>
 #include <cerrno>
 #include <cstdlib>
@@ -93,6 +94,11 @@ bool readSome(int fd, std::string& buffer)
     buffer.append(tmp, static_cast<std::size_t>(n));
     return true;
 }
+
+// Many open connections must not use up the file descriptors and take the health probes away.
+constexpr std::size_t kMaxRequests = 256;
+constexpr std::size_t kMaxUiClients = 256;
+constexpr std::size_t kMaxBody = 16 * 1024 * 1024;
 
 // A UI client that falls this far behind is dropped; its page reconnects by itself.
 constexpr std::size_t kMaxQueuedFrames = 64;
@@ -357,14 +363,32 @@ void HttpServer::acceptLoop()
             {
                 break;
             }
+            std::this_thread::sleep_for(std::chrono::milliseconds(50)); // e.g. no file descriptor left
             continue;
         }
-        // Normal replies: a client that does not take the reply within 2 s is given up.
+        // Normal replies: a client that does not take the reply within 2 s is given up, one that sends nothing after 10 s.
         timeval timeout{};
         timeout.tv_sec = 2;
         ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+        timeout.tv_sec = 10;
+        ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+        {
+            std::lock_guard const lock{requestsMu_};
+            requests_.push_back(fd);
+            if (requests_.size() > kMaxRequests)
+            {
+                ::shutdown(requests_.front(), SHUT_RDWR); // its thread closes it
+                requests_.pop_front();
+            }
+        }
         std::thread(&HttpServer::handleConnection, this, fd).detach();
     }
+}
+
+void HttpServer::forgetRequest(int fd)
+{
+    std::lock_guard const lock{requestsMu_};
+    requests_.erase(std::remove(requests_.begin(), requests_.end(), fd), requests_.end());
 }
 
 void HttpServer::handleConnection(int fd)
@@ -432,11 +456,16 @@ void HttpServer::handleConnection(int fd)
                 contentLength = static_cast<std::size_t>(std::strtoul(value.c_str(), nullptr, 10));
             }
         }
+        if (contentLength > kMaxBody)
+        {
+            break;
+        }
         auto const bodyStart = headerEnd + 4;
         while (buffer.size() < bodyStart + contentLength)
         {
             if (!readSome(fd, buffer))
             {
+                forgetRequest(fd);
                 ::close(fd);
                 return;
             }
@@ -462,8 +491,13 @@ void HttpServer::handleConnection(int fd)
             auto client = std::make_shared<WsClient>();
             client->fd = fd;
             client->peer = peerOf(fd);
+            forgetRequest(fd);
             {
                 std::lock_guard const lock{clientsMu_};
+                if (clients_.size() >= kMaxUiClients)
+                {
+                    break;
+                }
                 clients_.push_back(client);
             }
             serveWebSocket(*client);
@@ -510,6 +544,7 @@ void HttpServer::handleConnection(int fd)
         }
         break;
     }
+    forgetRequest(fd);
     ::close(fd);
 }
 } // namespace mwm
