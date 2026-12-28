@@ -1,35 +1,39 @@
 # Changelog
 
-## [Unreleased]
+## 1.5.0
 
-Sources with gaps, channels without video, and health, NMOS state and files as the contract for media functions asks (`docs/contract-conformance.md`). No setting changes are needed.
+Better pictures and sound when a source has gaps, stops or comes back, and `/readyz` no longer depends on the registry or MediaMTX after the start. No setting changes are needed.
 
 ### Changes
 
-- **`/readyz` stays 200 when the registry is lost.** It needs the MXL root and one registration since the start. The body has `nmos_registered`, and there is the new metric `mxl_webrtc_monitor_nmos_registered` (0 or 1, only with a registry).
-- **MediaMTX is no longer part of `/readyz`**, also in own mode. The body still has `mediamtx`, and `/statusz`, the web UI and the metrics show the state of the previews.
-- **The TAI offset of the host is checked at the start** (37 s): log `timing_untrusted`, `timing_trusted` in `/readyz` and the metric `mxl_webrtc_monitor_timing_trusted`. The start goes on.
-- **Widgets:** `/widgets` answers CORS for the origins in `WIDGET_FRAME_ANCESTORS` and 405 for other methods; a widget shows clearly when the connection is lost.
-- A version tag also makes the GitHub release, after checks of the version, the changelog and the image tag.
+- **`/readyz` stays 200 when the registry is lost later.** It needs the MXL root and, with a registry set, one registration since the start. To see a lost registry, use the new metric `mxl_webrtc_monitor_nmos_registered` (0 or 1, only with a registry) or `nmos_registered` in the body.
+- **MediaMTX is no longer part of `/readyz`**, also in own mode. The body still has `mediamtx`; `/statusz`, the web UI and the metrics show the state of the previews.
+- **An `NMOS_PORT` that is in use ends the start with exit 75**, as documented (also `NMOS_PORT` + 1). Before, the monitor went on without its own NMOS API.
+- **A missing or invalid grain keeps the last picture** for up to 500 ms, then the channel is black and `no_signal`. Before, each such grain was a black flash.
+- **A stream keeps its audio track, silent, when the audio receiver is switched off.** Before, the stream was built again and the picture was gone for about 5 s.
+- **Limits on the web port:** a connection without a request is closed after 10 s, at most 256 requests (the oldest is closed) and 256 UI clients are open at a time, and a request body is at most 16 MiB. Many open connections no longer take `/livez`, `/readyz` and the web UI away.
+- JSON with more than 64 open brackets is refused (400).
+- **The TAI offset of the host is checked at the start** (37 s). A wrong one is logged (`timing_untrusted`) and shown as `timing_trusted` in `/readyz` and in the metric `mxl_webrtc_monitor_timing_trusted`; the start goes on.
+- **Widgets:** `/widgets` answers CORS for the origins in `WIDGET_FRAME_ANCESTORS`, and 405 for other methods. A widget shows "Connection lost" when it gets no updates.
+- The Compose and Kubernetes examples use the `1.5.0` image.
 
 ### Fixes
 
-- **No more black flashes from missing or invalid grains.** Every grain that the source marked invalid, or that its writer skipped, was shown as a black picture (a source with every second grain invalid: half of the pictures black). The last picture now stays for up to 500 ms, then black and `no_signal` say that the source is gone.
-- **Sound without video.** The audio follows the pictures of the stream. While the video flow was missing (`waiting`), only one picture per try was sent, and the channel's sound was gone; with the video receiver switched off after a 50p source, the sound had gaps. Black pictures now go out at the full frame rate.
-- **Switching the audio receiver off no longer interrupts the picture.** The stream was built again without its audio track (about 5 s without a picture). It now keeps the track, silent.
+- **Sound without video.** The sound was gone or had gaps while the video flow was missing or the video receiver was switched off. Black pictures now go out at the full frame rate, and the sound goes on.
 - **The meters go to zero when the audio stops.** They showed the last level for ever.
-- **A source that comes back after a long time is shown within 3 s**: the pause between two tries is at most 1 s (was 5 s).
+- **A source that comes back after a long time is shown within about 3 s**: the pause between two tries is at most 1 s (was 5 s). With another picture format the player can need a few seconds more.
 - **Two directories with the same domain id** (a mirror can carry the id of its origin): the one with the routed flow is read, an original before a mirror. When its flow gives nothing for 1 s, the monitor takes the same flow from another directory, if it is live there.
 - Flow files that another tool copied (invalid for MXL) are opened again at most every 2 s, not at every frame.
-- **A request with very deep JSON could end the process.** JSON with more than 64 open brackets is refused (400).
-- **Many open connections on the web port that send nothing no longer take `/livez`, `/readyz` and the web UI away.** (The NMOS port has no such limit yet.) A connection without a request is closed after 10 s, and at most 256 requests (the oldest is closed) and 256 UI clients are open at a time. A request body is at most 16 MiB.
-- New metrics: `mxl_webrtc_monitor_missing_grains_total{channel}` and `mxl_webrtc_monitor_flow_reopens_total{channel,kind}`.
-- New `tests/integration/reopen.py` (CI): 21 cases that decode the channel's stream and read its meters.
-- **A registry that does not answer no longer holds up the web UI.** The main loop asked it once per channel and waited up to 0.7 s each time; the registry and MediaMTX are now asked by a thread of their own.
-- **A receiver that is switched off with `sender_id: null` forgets the sender.** The API still showed the old one, and after a restart IS-05 `/active` had it again. A new sender no longer shows the label of the old one until the registry answers.
-- **A full disk no longer destroys the settings file.** It was emptied before it was written. `is05.json` and the settings file are now synced to a temporary file and renamed, and a change that cannot be saved is not applied. `PUT /api/v1/config` no longer needs `/tmp`.
-- **An `NMOS_PORT` that is in use ends the start with exit 75**, as documented (also `NMOS_PORT` + 1). The monitor went on and registered a node whose API was the other process.
+- **A registry that does not answer no longer holds up the web UI.**
+- **A receiver that is switched off with `sender_id: null` forgets the sender**, also after a restart. A new sender no longer shows the label of the old one until the registry answers.
+- **A full disk no longer destroys the settings file.** `is05.json` and the settings file are written to a temporary file and renamed, and a change that cannot be saved is not applied. `PUT /api/v1/config` no longer needs `/tmp`.
 - The sum of the latency histogram is no longer rounded to 6 digits.
+
+### Added
+
+- Metrics `mxl_webrtc_monitor_missing_grains_total{channel}` and `mxl_webrtc_monitor_flow_reopens_total{channel,kind}`.
+- `docs/contract-conformance.md`: which requirements for MXL media functions the monitor meets, and the known gaps.
+- A version tag also makes the GitHub release, after checks of the version, the changelog and the image tag.
 
 ## 1.4.3
 
