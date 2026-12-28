@@ -3,7 +3,7 @@
 Status: Draft v0.1 (for implementation by Claude Code in a new, empty repository)
 Repository: `LeeO86/mxl-webrtc-monitor` (name can still change)
 Sibling projects this spec aligns with: `LeeO86/mxl-decklink`, `LeeO86/mxl-st2110-gateway`,
-`LeeO86/mxl-fabrics-agent`, and the platform meta repo `mxl-poc-platform`
+`LeeO86/mxl-fabrics-agent`
 
 The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as in RFC 2119.
 
@@ -123,8 +123,7 @@ Repository layout mirrors the siblings (`.github/workflows`, `cmake`, `deploy`,
   - The two share a group hint `urn:x-nmos:tag:grouphint/v1.0` of
     `Monitor <n>:Video` / `Monitor <n>:Audio`, so controllers can treat them as one
     channel.
-- Receiver labels: `Monitor <n> Video` / `Monitor <n> Audio` by default,
-  configurable.
+- Receiver labels: `Monitor <n> Video` / `Monitor <n> Audio`, fixed.
 - Receiver capabilities (BCP-004-01): video `media_type` `video/v210` (and
   `video/v210a` if supported by the pinned MXL; key is ignored), any resolution and
   rate listed in a configurable set (default: 1080i/p and 2160p at 25/29.97/50/59.94;
@@ -294,7 +293,7 @@ Repository layout mirrors the siblings (`.github/workflows`, `cmake`, `deploy`,
 - No TURN server in v1. The README documents that browsers need UDP to the node for
   WebRTC and that HLS works over TCP when UDP is blocked.
 
-### 5.7 Preview contract (1.3.0, platform §11.5 / D-185)
+### 5.7 Preview contract (1.3.0, `PREVIEW_*`)
 
 The platform runs one shared MediaMTX; outside the platform the monitor stays
 self-contained. The same settings exist in every repo with browser previews.
@@ -318,8 +317,8 @@ self-contained. The same settings exist in every repo with browser previews.
   set (not empty) new name wins over its alias. The configuration API and the export
   show only the new names.
 - `MEDIAMTX_API_URL` defaults to `http://127.0.0.1:9997` in own mode and is empty in
-  shared mode; when set it gives viewers and path state. `/readyz` needs the MediaMTX
-  API only in own mode.
+  shared mode; when set it gives viewers and path state. No MediaMTX is part of
+  readiness.
 - The config file is written in both modes, so a 1.2.0 sidecar deployment (which
   sets `MEDIAMTX_RTSP_URL`) keeps working in shared mode.
 - Publish state per channel: `connecting` until the RTSP sink passes media,
@@ -394,8 +393,11 @@ after the channel is un-routed.
 
 ### 6.4 Ops endpoints
 
-`/livez`, `/readyz` (ready = MXL root mounted, NMOS registered or disabled,
-the built-in MediaMTX reachable in own mode), `/statusz`, `/metrics` — on `WEB_PORT`.
+`/livez`, `/readyz` (ready = MXL root mounted and, with a registry set, the node registered
+once since the start), `/statusz`, `/metrics` — on `WEB_PORT`. The body of `/readyz` also has
+`mediamtx`, `timing_trusted` (the kernel's TAI offset was 37 s at the start) and, with a
+registry, `nmos_registered` (now); they do not change the code. The registry and MediaMTX are
+asked by a thread of their own, once a second: no probe, UI update or stop waits for them.
 `/statusz` has `preview`: `mode` (`own` or `shared`), `publish_url`, `path_prefix`, in own
 mode `mediamtx` (`running`, `restarts`), and `streams` (`channel`, `path`, `state`, `error`).
 
@@ -431,10 +433,10 @@ The receiver is mxl-multiviewer's (its SPECIFICATION §7, release 1.3.0), withou
 
 ### 6.6 Widgets (1.3.0, operator screens)
 
-The contract is agreed with the platform's production designer.
-
 - `GET /widgets` answers `[{id, title, params, min_size: {w, h}, version}]`; `params` is a
-  JSON schema of the widget's query parameters, `version` the monitor version.
+  JSON schema of the widget's query parameters, `version` the monitor version. An origin in
+  `WIDGET_FRAME_ANCESTORS` gets `Access-Control-Allow-Origin` with `Vary: Origin`; another
+  method answers 405 with `Allow: GET`.
 - One widget, `channel`: `params` `ch` (integer, 1..`MONITOR_CHANNELS`, required), `labels`
   and `meters` (booleans, default true); `min_size` 320×200.
 - `GET /widget/channel?ch=<n>[&labels=][&meters=][&theme=dark|light|transparent]` is a page
@@ -443,7 +445,8 @@ The contract is agreed with the platform's production designer.
   (`labels`), the tally border and text tally by the rules of §6.5, and the audio meters
   (`meters`). `theme` forces dark or light colours, or dark colours on a transparent
   background; without it the page follows the browser. The page uses the monitor's API on
-  its own origin (no CORS). An invalid parameter answers 400, an unknown widget 404.
+  its own origin. While the updates are lost (no message for 5 s, or the connection closed)
+  the tile is covered with "Connection lost", and the page connects again. An invalid parameter answers 400, an unknown widget 404.
 - The `/widget` routes carry `Content-Security-Policy: frame-ancestors
   <WIDGET_FRAME_ANCESTORS>` (default `'self'`) and no `X-Frame-Options`. The value is a CSP
   source list; `;`, `,` and control characters exit 78.
@@ -460,7 +463,8 @@ file, and invalid values, exit 78 with a message on stderr. This process has
 no secrets; they are never logged, and `/api/v1/config/export` sets
 `secrets_included` to false. App-written state (`is05.json`, and `mediamtx.yml`
 unless `MEDIAMTX_CONFIG_PATH` is set) lives only under `STATE_DIR` (default
-`/config`). Global keys changed in the UI are flagged `restart_required`;
+`/config`). `is05.json` and the config file are written to a temporary file, synced and
+renamed; when that fails (a full disk), the old file and the old settings stay. Global keys changed in the UI are flagged `restart_required`;
 per-channel settings apply at runtime. `POST /api/v1/config/import` restores a
 document from `GET /api/v1/config/export` into the config file and skips keys
 that the environment owns. It returns 409 when `MONITOR_CONFIG_FILE` is unset.
@@ -556,6 +560,8 @@ is not part of v1.
 | `preview_mode` | gauge (1 for the mode) | mode (own/shared) |
 | `preview_publish_state` | gauge (1 for the current state) | channel, state (connecting/publishing/error) |
 | `video_unsupported_total` | counter | channel, reason (grain_too_small, odd_interlaced_height, no_raster, format_mismatch) |
+| `nmos_registered` | gauge | 1 while the registry has the node; only with a registry |
+| `timing_trusted` | gauge | 1 when the kernel's TAI offset is right |
 
 A Grafana dashboard `deploy/grafana/mxl-webrtc-monitor.json` shows states, lag,
 drops, encode fps and latency, bitrate and viewers. mediamtx's own metrics are
@@ -590,7 +596,7 @@ scraped separately.
   - `docker-compose.host.yaml`: one host of a real platform.
 - **Kubernetes** (`deploy/`): Deployment (one replica per node, node-pinned) with
   the app container (MediaMTX built in), ConfigMap, optional GPU, probes,
-  ServiceMonitor example, Grafana dashboard. Written so `mxl-poc-platform` can
+  ServiceMonitor example, Grafana dashboard. Written so a platform can
   vendor it.
 
 ---
@@ -646,5 +652,5 @@ scraped separately.
 
 - Final repository name.
 - Whether `video/v210a` sources should be supported (key ignored) in v1.
-- Default channel count per platform (set in `mxl-poc-platform`).
+- Default channel count per platform (set by the platform).
 - Whether a TURN server is needed for operator desks (depends on the lab firewall).

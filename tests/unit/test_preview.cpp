@@ -106,10 +106,10 @@ TEST_CASE("own mode is the default: the built-in MediaMTX on localhost")
 
 TEST_CASE("a publish URL selects shared mode")
 {
-    auto const cfg = mwm::parseConfig(base({{"PREVIEW_PUBLISH_URL", "rtsp://mxl-mediamtx.mxl-platform.svc:8554/"}, {"PREVIEW_PATH_PREFIX", "/test-all/mon/"}}));
+    auto const cfg = mwm::parseConfig(base({{"PREVIEW_PUBLISH_URL", "rtsp://mediamtx.example.com:8554/"}, {"PREVIEW_PATH_PREFIX", "/studio/mon/"}}));
     CHECK(cfg.previewShared());
-    CHECK(cfg.publishUrl() == "rtsp://mxl-mediamtx.mxl-platform.svc:8554");
-    CHECK(cfg.streamPath(1) == "test-all/mon/ch1");
+    CHECK(cfg.publishUrl() == "rtsp://mediamtx.example.com:8554");
+    CHECK(cfg.streamPath(1) == "studio/mon/ch1");
     // No API unless one is set: the shared MediaMTX is not this process's.
     CHECK(cfg.mediamtx_api_url.empty());
     auto const withApi = mwm::parseConfig(base({{"PREVIEW_PUBLISH_URL", "rtsps://mtx.example"}, {"MEDIAMTX_API_URL", "http://mtx.example:9997"}}));
@@ -166,25 +166,25 @@ TEST_CASE("the 1.2.0 names are aliases; the new name wins")
 
 TEST_CASE("status and metrics show the mode and each stream's publish state")
 {
-    Fixture shared({{"PREVIEW_PUBLISH_URL", "rtsp://mtx.example:8554"}, {"PREVIEW_PATH_PREFIX", "test-all/mon"}, {"MONITOR_CHANNELS", "2"},
+    Fixture shared({{"PREVIEW_PUBLISH_URL", "rtsp://mtx.example:8554"}, {"PREVIEW_PATH_PREFIX", "studio/mon"}, {"MONITOR_CHANNELS", "2"},
         {"PREVIEW_WHEP_URL", "https://preview.example"}});
     shared.book->setPublish(1, "publishing", "");
     shared.book->setPublish(2, "error", "Could not open resource for reading and writing.");
     auto const status = shared.json("/statusz").get<picojson::object>().at("preview").get<picojson::object>();
     CHECK(status.at("mode").get<std::string>() == "shared");
     CHECK(status.at("publish_url").get<std::string>() == "rtsp://mtx.example:8554");
-    CHECK(status.at("path_prefix").get<std::string>() == "test-all/mon");
+    CHECK(status.at("path_prefix").get<std::string>() == "studio/mon");
     CHECK(status.count("mediamtx") == 0);
     auto const& streams = status.at("streams").get<picojson::array>();
     REQUIRE(streams.size() == 2);
-    CHECK(streams[0].get<picojson::object>().at("path").get<std::string>() == "test-all/mon/ch1");
+    CHECK(streams[0].get<picojson::object>().at("path").get<std::string>() == "studio/mon/ch1");
     CHECK(streams[0].get<picojson::object>().at("state").get<std::string>() == "publishing");
     CHECK(streams[1].get<picojson::object>().at("state").get<std::string>() == "error");
     CHECK(streams[1].get<picojson::object>().at("error").get<std::string>() == "Could not open resource for reading and writing.");
 
     auto const channel = shared.json("/api/v1/channels").get<picojson::object>().at("channels").get<picojson::array>().at(0).get<picojson::object>();
     CHECK(channel.at("preview").get<picojson::object>().at("state").get<std::string>() == "publishing");
-    CHECK(channel.at("playback").get<picojson::object>().at("whep").get<std::string>() == "https://preview.example/test-all/mon/ch1/whep");
+    CHECK(channel.at("playback").get<picojson::object>().at("whep").get<std::string>() == "https://preview.example/studio/mon/ch1/whep");
 
     auto const metrics = mwm::renderMetrics(shared.cfg, shared.book->snapshot(), "mxl", "gst", "x264", {}, {}, "shared");
     CHECK(metrics.find("mxl_webrtc_monitor_preview_mode{mode=\"shared\"} 1\n") != std::string::npos);
@@ -224,6 +224,47 @@ TEST_CASE("widgets list")
     CHECK(props.at("ch").get<picojson::object>().at("maximum").get<double>() == 6);
     CHECK(props.at("labels").get<picojson::object>().at("type").get<std::string>() == "boolean");
     CHECK(props.at("meters").get<picojson::object>().at("type").get<std::string>() == "boolean");
+}
+
+TEST_CASE("the widgets list: only GET, and CORS for the listed origins")
+{
+    Fixture f({{"WIDGET_FRAME_ANCESTORS", "'self' https://designer.example.com"}});
+    mwm::HttpRequest request;
+    request.method = "GET";
+    request.path = "/widgets";
+    CHECK(header(f.api.handle(request), "Access-Control-Allow-Origin").empty());
+    CHECK(header(f.api.handle(request), "Vary") == "Origin");
+    request.headers = {{"origin", "https://designer.example.com"}};
+    CHECK(header(f.api.handle(request), "Access-Control-Allow-Origin") == "https://designer.example.com");
+    request.headers = {{"origin", "https://other.example.com"}};
+    CHECK(header(f.api.handle(request), "Access-Control-Allow-Origin").empty());
+    request.method = "POST";
+    CHECK(f.api.handle(request).status == 405);
+    CHECK(header(f.api.handle(request), "Allow") == "GET");
+}
+
+TEST_CASE("readyz: registered once is enough, and MediaMTX is only shown")
+{
+    Fixture f({{"MXL_DOMAIN_SCAN_PATH", "/tmp"}});
+    CHECK(f.get("/readyz").status == 200); // no registry configured
+    CHECK(f.get("/readyz").body.find("nmos_registered") == std::string::npos);
+    auto state = mwm::Registration::Never;
+    f.api.setRegistration([&] { return state; });
+    f.api.setMediamtxReachable([] { return false; });
+    CHECK(f.get("/readyz").status == 503);
+    state = mwm::Registration::Registered;
+    CHECK(f.get("/readyz").status == 200);
+    CHECK(f.get("/readyz").body.find("\"nmos_registered\":true") != std::string::npos);
+    CHECK(f.get("/readyz").body.find("\"mediamtx\":false") != std::string::npos);
+    state = mwm::Registration::Lost;
+    f.api.setTimingTrusted(false);
+    CHECK(f.get("/readyz").status == 200);
+    CHECK(f.get("/readyz").body.find("\"nmos_registered\":false") != std::string::npos);
+    CHECK(f.get("/readyz").body.find("\"timing_trusted\":false") != std::string::npos);
+
+    auto const metrics = mwm::renderMetrics(f.cfg, f.book->snapshot(), "mxl", "gst", "x264", {}, {}, "own", state, false);
+    CHECK(metrics.find("mxl_webrtc_monitor_nmos_registered 0\n") != std::string::npos);
+    CHECK(metrics.find("mxl_webrtc_monitor_timing_trusted 0\n") != std::string::npos);
 }
 
 TEST_CASE("the widget page may be framed by WIDGET_FRAME_ANCESTORS only")

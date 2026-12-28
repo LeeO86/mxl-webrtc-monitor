@@ -1045,8 +1045,13 @@ std::map<std::string, std::string> loadConfigFile(std::string const& path, std::
     }
     std::stringstream buffer;
     buffer << in.rdbuf();
+    return parseConfigFile(buffer.str(), channels);
+}
+
+std::map<std::string, std::string> parseConfigFile(std::string const& text, std::vector<ChannelSettings>* channels)
+{
     std::string err;
-    auto const root = json::parse(buffer.str(), &err);
+    auto const root = json::parse(text, &err);
     if (!err.empty() || !root.is<picojson::object>())
     {
         throw ConfigError("config file is not a JSON object");

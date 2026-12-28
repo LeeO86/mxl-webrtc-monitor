@@ -14,6 +14,7 @@ if (theme) document.documentElement.dataset.theme = theme;
 // A frame is see-through only when its color scheme matches its parent's; without the meta it is the default.
 if (theme === "transparent") document.querySelector('meta[name="color-scheme"]')?.remove();
 
+const lost = computed(() => live.everConnected && !live.connected);
 const channel = computed(() => live.channels.find((c) => c.index === ch));
 const root = ref(null);
 let ready = false;
@@ -50,6 +51,7 @@ onUnmounted(() => {
 <template>
   <div ref="root" class="widget-root">
     <ChannelTile v-if="channel" :channel="channel" widget :labels="flag('labels')" :meters="flag('meters')" />
-    <div v-else class="empty">{{ live.error || `Waiting for channel ${ch}…` }}</div>
+    <div v-if="channel && lost" class="widget-lost">Connection lost. Reconnecting…</div>
+    <div v-if="!channel" class="empty">{{ live.error || `Waiting for channel ${ch}…` }}</div>
   </div>
 </template>

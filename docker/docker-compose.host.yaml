@@ -1,4 +1,4 @@
-# One host of a real platform. The MXL root is the shared tmpfs, read-only here.
+# One host of an installation. The MXL root is the shared tmpfs, read-only here.
 # Set NMOS_REGISTRY_ADDRESS to the facility registry. A second monitor on the same
 # host needs different WEB_PORT, NMOS_PORT, and MediaMTX ports. The monitor runs its
 # built-in MediaMTX unless PREVIEW_PUBLISH_URL names a shared one.

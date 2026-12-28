@@ -113,3 +113,9 @@ jobs:
           export LD_LIBRARY_PATH=/opt/mxl/lib
           export MEDIAMTX_BIN=/tmp/mediamtx/mediamtx
           tests/integration/ui_slow_client.sh build/mxl-webrtc-monitor
+
+      - name: Integration, readiness and NMOS state
+        run: |
+          export LD_LIBRARY_PATH=/opt/mxl/lib
+          export MEDIAMTX_BIN=/tmp/mediamtx/mediamtx
+          tests/integration/nmos_state.py build/mxl-webrtc-monitor

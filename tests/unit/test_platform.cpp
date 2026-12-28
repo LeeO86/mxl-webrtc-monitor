@@ -26,10 +26,10 @@ TEST_CASE("mediamtx version comes from its info api")
 TEST_CASE("mediamtx path list gives each channel's stream state")
 {
     auto const paths = mwm::mediamtxPathsFromList(
-        R"({"itemCount":3,"items":[{"name":"test-all/mon/ch1","ready":true,"tracks":["Opus","H264"],"readers":[{"type":"webRTCSession","id":"a"},{"type":"hlsMuxer","id":"b"},{"type":"webRTCSession","id":"c"}]},)"
-        R"({"name":"test-all/mon/ch12","ready":false,"tracks":[],"readers":[]},{"name":"other","ready":true},{"name":"test-all/mon/chx","ready":true},)"
-        R"({"name":"ch3","ready":true},{"name":"test-all/mon2/ch4","ready":true},{"name":"test-all/mon/ch123","ready":true}]})",
-        "test-all/mon");
+        R"({"itemCount":3,"items":[{"name":"studio/mon/ch1","ready":true,"tracks":["Opus","H264"],"readers":[{"type":"webRTCSession","id":"a"},{"type":"hlsMuxer","id":"b"},{"type":"webRTCSession","id":"c"}]},)"
+        R"({"name":"studio/mon/ch12","ready":false,"tracks":[],"readers":[]},{"name":"other","ready":true},{"name":"studio/mon/chx","ready":true},)"
+        R"({"name":"ch3","ready":true},{"name":"studio/mon2/ch4","ready":true},{"name":"studio/mon/ch123","ready":true}]})",
+        "studio/mon");
     REQUIRE(paths.size() == 2);
     CHECK(paths[0].channel == 1);
     CHECK(paths[0].ready);
@@ -39,8 +39,8 @@ TEST_CASE("mediamtx path list gives each channel's stream state")
     CHECK(paths[1].channel == 12);
     CHECK_FALSE(paths[1].ready);
     CHECK(paths[1].tracks.empty());
-    CHECK(mwm::mediamtxPathsFromList("not json", "test-all/mon").empty());
-    CHECK(mwm::mediamtxPathsFromList(R"({"items":{}})", "test-all/mon").empty());
+    CHECK(mwm::mediamtxPathsFromList("not json", "studio/mon").empty());
+    CHECK(mwm::mediamtxPathsFromList(R"({"items":{}})", "studio/mon").empty());
 }
 
 TEST_CASE("json: at most 64 open brackets")
@@ -114,8 +114,8 @@ TEST_CASE("platform settings and query defaults")
         {"MONITOR_PUBLIC_IP", "10.1.2.3"},
         {"NMOS_REGISTRY_ADDRESS", "10.0.0.8"},
         {"NMOS_REGISTRY_PORT", "4000"},
-        {"NMOS_LABEL", "sport-sa"},
-        {"NMOS_TAGS", R"({"urn:x-srf:production":["sport-sa"],"urn:x-srf:function":["mv1"]})"},
+        {"NMOS_LABEL", "studio-a"},
+        {"NMOS_TAGS", R"({"urn:x-example:production":["studio-a"],"urn:x-example:function":["mv1"]})"},
         {"STATE_DIR", "/tmp/mwm-state/"},
         {"SHUTDOWN_TIMEOUT_S", "12"},
         {"MXL_CLEANUP_ON_EXIT", "true"},
@@ -123,9 +123,9 @@ TEST_CASE("platform settings and query defaults")
     CHECK(cfg.queryHost() == "10.0.0.8");
     CHECK(cfg.queryPort() == 4001);
     CHECK(cfg.nmos_query_port == 0);
-    CHECK(mwm::nodeLabel(cfg) == "sport-sa");
-    CHECK(mwm::deviceLabel(cfg) == "sport-sa WebRTC Monitor");
-    CHECK(cfg.nmos_tags.at("urn:x-srf:function").at(0) == "mv1");
+    CHECK(mwm::nodeLabel(cfg) == "studio-a");
+    CHECK(mwm::deviceLabel(cfg) == "studio-a WebRTC Monitor");
+    CHECK(cfg.nmos_tags.at("urn:x-example:function").at(0) == "mv1");
     CHECK(cfg.state_dir == "/tmp/mwm-state");
     CHECK(cfg.shutdown_timeout_s == 12);
     CHECK(cfg.mxl_cleanup_on_exit);
@@ -243,4 +243,24 @@ TEST_CASE("is05 connection state survives a restart")
     mwm::ChannelBook ignored(cfg);
     mwm::loadConnections(cfg, ignored);
     CHECK(ignored.route(1, mwm::LegKind::Video).master_enable == false);
+
+    // Switched off without a sender: the one before is forgotten, and so is its label.
+    book.setSourceLabel(1, "Camera 1");
+    book.setRoute(1, mwm::LegKind::Video, false, "", "", "");
+    CHECK(book.route(1, mwm::LegKind::Video).sender_id.empty());
+    CHECK(book.snapshot().at(0).source_label.empty());
+}
+
+TEST_CASE("a state file that cannot be written keeps the old file and the old settings")
+{
+    std::string const path = "/tmp/mwm-full-disk.json";
+    std::filesystem::remove_all(path + ".tmp");
+    auto const cfg = mwm::parseConfig({{"HOST_ID", "host"}, {"MONITOR_PUBLIC_IP", "10.1.2.3"}, {"MONITOR_CONFIG_FILE", path}, {"MONITOR_CHANNELS", "1"}});
+    mwm::ConfigStore store(cfg, {{"MONITOR_CONFIG_FILE", mwm::ValueOrigin::Env}}, {});
+    store.updateFile({{"CH1_VIDEO_LABEL", "PGM"}}, nullptr);
+    std::filesystem::create_directory(path + ".tmp"); // the temporary file cannot be made
+    CHECK_THROWS_AS(store.updateFile({{"CH1_VIDEO_LABEL", "PVW"}}, nullptr), mwm::ConfigError);
+    CHECK(store.get().channels[0].video_label == "PGM");
+    CHECK(mwm::loadConfigFile(path, nullptr).at("CH1_VIDEO_LABEL") == "PGM");
+    std::filesystem::remove_all(path + ".tmp");
 }

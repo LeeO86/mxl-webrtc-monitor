@@ -11,9 +11,11 @@
 #include "ops/mediamtx.hpp"
 #include "ops/metrics.hpp"
 #include "tally/tsl.hpp"
+#include "util/clock.hpp"
 #include "util/httpclient.hpp"
 #include "util/jsonutil.hpp"
 #include "util/logging.hpp"
+#include "util/net.hpp"
 #include "version.hpp"
 
 #include <mxl/mxl.h>
@@ -37,11 +39,11 @@ extern char** environ;
 
 namespace
 {
-volatile std::sig_atomic_t gStop = 0;
+std::atomic<bool> gStop{false};
 
 void onSignal(int)
 {
-    gStop = 1;
+    gStop = true;
 }
 
 void onAlarm(int)
@@ -59,17 +61,18 @@ std::string mxlVersion()
     return mwm::kMxlPin;
 }
 
-void refreshViewers(mwm::Config const& cfg, mwm::ChannelBook& book)
+// False when the MediaMTX API does not answer.
+bool refreshViewers(mwm::Config const& cfg, mwm::ChannelBook& book)
 {
     // Shared mode without MEDIAMTX_API_URL: no API to ask.
     if (cfg.mediamtx_api_url.empty())
     {
-        return;
+        return false;
     }
     auto const response = mwm::httpGet(cfg.mediamtx_api_url + "/v3/paths/list", 700);
     if (response.status != 200)
     {
-        return;
+        return false;
     }
     // A channel without a path has no stream in MediaMTX (the path goes when its publisher does).
     std::vector<bool> seen(static_cast<std::size_t>(cfg.monitor_channels) + 1, false);
@@ -91,6 +94,7 @@ void refreshViewers(mwm::Config const& cfg, mwm::ChannelBook& book)
             book.setMediamtxPath(index, false, {});
         }
     }
+    return true;
 }
 
 void refreshLabels(mwm::Config const& cfg, mwm::ChannelBook& book)
@@ -105,6 +109,10 @@ void refreshLabels(mwm::Config const& cfg, mwm::ChannelBook& book)
         if (view.video.sender_id.empty())
         {
             continue;
+        }
+        if (gStop)
+        {
+            return;
         }
         auto const url = "http://" + cfg.queryHost() + ":" + std::to_string(cfg.queryPort()) + "/x-nmos/query/v1.3/senders/" + view.video.sender_id;
         auto const response = mwm::httpGet(url, 700);
@@ -193,21 +201,25 @@ int main(int argc, char** argv)
 #if defined(MWM_HAS_UI)
         api.setIndexPage(std::string(mwm::webui::indexHtml()));
 #endif
-        api.setMetrics([store, book, &media, shared = cfg.previewShared()] {
+        // MXL counts in TAI: with a wrong kernel offset this host's grain indexes do not fit those of others.
+        auto const taiOffset = mwm::taiOffsetSeconds();
+        bool const timingTrusted = taiOffset == mwm::kTaiUtcOffsetS;
+        if (!timingTrusted)
+        {
+            mwm::log::error("timing_untrusted", {{"tai_offset_s", std::to_string(taiOffset)}, {"expected_s", std::to_string(mwm::kTaiUtcOffsetS)}});
+        }
+        // Written by the poll thread below: /readyz and /metrics never wait for another system.
+        bool const useRegistry = cfg.nmos_enable && !cfg.nmos_registry_address.empty();
+        std::atomic<mwm::Registration> registration{useRegistry ? mwm::Registration::Never : mwm::Registration::NotUsed};
+        std::atomic<bool> mediamtxReachable{cfg.previewShared()};
+        api.setMetrics([store, book, &media, &registration, timingTrusted, shared = cfg.previewShared()] {
             auto const current = store->get();
             return mwm::renderMetrics(current, book->snapshot(), mxlVersion(), gst_version_string(), media.encoderAvailable(), media.latency(), media.fallbacks(),
-                shared ? "shared" : "own");
+                shared ? "shared" : "own", registration.load(), timingTrusted);
         });
-        api.setNmosRegistered([&] { return nmos.registered(); });
-        // Readiness needs the own MediaMTX; a shared one is not part of it.
-        api.setMediamtxReachable([cfg] {
-            if (cfg.previewShared())
-            {
-                return true;
-            }
-            auto const response = mwm::httpGet(cfg.mediamtx_api_url + "/v3/paths/list", 500);
-            return response.status == 200;
-        });
+        api.setRegistration([&] { return registration.load(); });
+        api.setTimingTrusted(timingTrusted);
+        api.setMediamtxReachable([&] { return mediamtxReachable.load(); });
         api.setMediamtxVersion([cfg] {
             if (cfg.mediamtx_api_url.empty())
             {
@@ -240,6 +252,14 @@ int main(int argc, char** argv)
             }
             mwm::log::info("tsl_listening", ports);
         }
+        // nmos-cpp does not report a port that it cannot bind: the node would register with the API of another process.
+        if (cfg.nmos_enable && !(mwm::portFree(cfg.nmos_port) && mwm::portFree(cfg.nmos_port + 1)))
+        {
+            mwm::log::error("nmos_bind_failed", {{"port", std::to_string(cfg.nmos_port)}, {"websocket_port", std::to_string(cfg.nmos_port + 1)}});
+            tsl.stop();
+            server.stop();
+            return 75;
+        }
         media.start();
         try
         {
@@ -255,18 +275,33 @@ int main(int argc, char** argv)
         std::signal(SIGINT, onSignal);
         std::signal(SIGTERM, onSignal);
         std::signal(SIGALRM, onAlarm);
+        // The registry and MediaMTX are asked on a thread of their own: one that does not answer must not
+        // hold up the updates of the web UI or the stop.
+        std::thread poll([&] {
+            while (!gStop)
+            {
+                if (useRegistry)
+                {
+                    bool const now = nmos.registered();
+                    if (now || registration.load() != mwm::Registration::Never)
+                    {
+                        registration.store(now ? mwm::Registration::Registered : mwm::Registration::Lost);
+                    }
+                }
+                // The MediaMTX API and the path prefix of the start; the registry may change.
+                bool const reachable = refreshViewers(cfg, *book);
+                mediamtxReachable.store(cfg.previewShared() || reachable);
+                refreshLabels(store->get(), *book);
+                for (int i = 0; i < 50 && !gStop; ++i)
+                {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                }
+            }
+        });
         auto nextBroadcast = std::chrono::steady_clock::now();
-        auto nextPoll = std::chrono::steady_clock::now();
         while (!gStop)
         {
             auto const now = std::chrono::steady_clock::now();
-            if (now >= nextPoll)
-            {
-                // The MediaMTX API and the path prefix of the start; the registry may change.
-                refreshViewers(cfg, *book);
-                refreshLabels(store->get(), *book);
-                nextPoll = now + std::chrono::seconds(1);
-            }
             if (now >= nextBroadcast)
             {
                 server.broadcast(api.eventsJson());
@@ -281,6 +316,7 @@ int main(int argc, char** argv)
             mwm::log::info("mxl_cleanup_skipped", {{"reason", "monitor owns no output domain"}});
         }
         nmos.stop();
+        poll.join();
         tsl.stop();
         server.stop();
         mediamtx.stop();

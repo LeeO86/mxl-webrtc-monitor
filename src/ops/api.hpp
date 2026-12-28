@@ -2,6 +2,7 @@
 
 #include "channel/book.hpp"
 #include "config/store.hpp"
+#include "nmos/node.hpp"
 #include "ops/httpserver.hpp"
 
 #include <cstdint>
@@ -37,7 +38,8 @@ public:
     void setInfo(ServiceInfo info);
     void setIndexPage(std::string html);
     void setMetrics(std::function<std::string()> metrics);
-    void setNmosRegistered(std::function<bool()> probe);
+    void setRegistration(std::function<Registration()> probe);
+    void setTimingTrusted(bool trusted);
     void setMediamtxReachable(std::function<bool()> probe);
     void setMediamtxVersion(std::function<std::string()> probe);
     void setNmosSummary(std::function<std::string()> summary);
@@ -57,7 +59,8 @@ private:
     ServiceInfo info_;
     std::string indexPage_;
     std::function<std::string()> metrics_;
-    std::function<bool()> nmosRegistered_;
+    std::function<Registration()> registration_;
+    bool timingTrusted_ = true;
     std::function<bool()> mediamtx_;
     std::function<std::string()> mediamtxVersion_;
     std::function<std::string()> nmosSummary_;

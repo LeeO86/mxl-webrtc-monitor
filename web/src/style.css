@@ -183,7 +183,8 @@ a { color: var(--accent); }
 .tile .picture { cursor: zoom-in; }
 .tile.expanded .picture { cursor: zoom-out; }
 /* Widget (/widget/channel): the tile fills its frame */
-.widget-root { height: 100vh; }
+.widget-root { position: relative; height: 100vh; }
+.widget-lost { position: absolute; inset: 0; display: grid; place-items: center; padding: .6rem; text-align: center; font-weight: 600; color: #fff; background: rgb(0 0 0 / 75%); }
 .widget-root > .empty { padding: .6rem; }
 .tile.widget { display: flex; flex-direction: column; height: 100%; padding: .4rem; background: var(--bg); border: 0; border-radius: 0; }
 .tile.widget .picture { flex: 1; min-height: 0; aspect-ratio: auto; cursor: default; }

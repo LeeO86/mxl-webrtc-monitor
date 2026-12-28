@@ -24,7 +24,7 @@ export const live = reactive({
   channels: [], // channel status, newest from the WebSocket
   nmos: null, // GET /api/v1/nmos
   config: null, // GET /api/v1/config: values, origin, restart_required, channels
-  ready: null, // GET /readyz: { status, body: { mxl_root, nmos, mediamtx } }
+  ready: null, // GET /readyz: { status, body: { mxl_root, nmos, mediamtx, timing_trusted, nmos_registered } }
   connected: false,
   everConnected: false,
   error: "", // API unreachable
@@ -210,26 +210,42 @@ async function refreshSlow() {
 let socket = null;
 let retry = 0;
 let timers = [];
+let lastMessage = 0;
 
 function connect() {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   socket = new WebSocket(`${proto}//${location.host}/api/v1/events`);
+  lastMessage = Date.now();
   socket.onopen = () => {
     live.connected = true;
     live.everConnected = true;
     live.error = "";
   };
   socket.onmessage = (ev) => {
+    lastMessage = Date.now();
     try {
       applyStatus(JSON.parse(ev.data));
     } catch {
       /* a broken frame is dropped; the next one replaces it */
     }
   };
-  socket.onclose = () => {
-    live.connected = false;
-    retry = setTimeout(connect, 1000);
-  };
+  socket.onclose = lose;
+}
+
+function lose() {
+  live.connected = false;
+  retry = setTimeout(connect, 1000);
+}
+
+// The server sends about ten messages a second. A connection that is cut without a close (a network that
+// went away) says nothing for minutes: after 5 s without a message it counts as lost.
+function checkSocket() {
+  if (!socket || socket.readyState > WebSocket.OPEN || Date.now() - lastMessage < 5000) return;
+  socket.onclose = null;
+  socket.onmessage = null;
+  socket.onopen = null;
+  socket.close();
+  lose();
 }
 
 /** Loads info, channels, NMOS, configuration and readiness, then follows the WebSocket; polls while it is down. */
@@ -246,6 +262,7 @@ export async function startLive() {
     setInterval(() => {
       if (!live.connected) refreshChannels();
     }, 2000),
+    setInterval(checkSocket, 1000),
     // Registration, readiness and the configuration change without a push.
     setInterval(refreshSlow, 5000),
   ];

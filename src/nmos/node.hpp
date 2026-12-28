@@ -8,6 +8,15 @@
 
 namespace mwm
 {
+// The node in the registry, as the Query API shows it.
+enum class Registration
+{
+    NotUsed, // no registry configured
+    Never,   // not registered since the start
+    Registered,
+    Lost, // was registered, is not now
+};
+
 class NmosNode
 {
 public:

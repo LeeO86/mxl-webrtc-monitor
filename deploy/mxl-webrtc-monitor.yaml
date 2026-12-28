@@ -14,9 +14,9 @@ data:
   STATE_DIR: /config
   SHUTDOWN_TIMEOUT_S: "10"
   MXL_CLEANUP_ON_EXIT: "true"
-  NMOS_SEED: sport-sa-monitor
-  NMOS_LABEL: sport-sa monitor
-  NMOS_TAGS: '{"urn:x-srf:production":["sport-sa"],"urn:x-srf:function":["monitor"]}'
+  NMOS_SEED: studio-a-monitor
+  NMOS_LABEL: studio-a monitor
+  NMOS_TAGS: '{"urn:x-example:production":["studio-a"],"urn:x-example:function":["monitor"]}'
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -38,7 +38,7 @@ spec:
         prometheus.io/port: "8100"
         prometheus.io/path: "/metrics"
     spec:
-      # Host network: browsers send ICE to the node IP. Several monitors on one
+      # Host network: no port list for ICE, WHEP, HLS, NMOS and TSL (not required, see README). Several monitors on one
       # node each need their own WEB_PORT, NMOS_PORT and MediaMTX ports.
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
@@ -80,9 +80,9 @@ spec:
             #   value: https://mon1-hls.example.com
             # Shared mode: publish to the platform's MediaMTX and start none here.
             # - name: PREVIEW_PUBLISH_URL
-            #   value: rtsp://mxl-mediamtx.mxl-platform.svc:8554
+            #   value: rtsp://mediamtx.example.com:8554
             # - name: PREVIEW_PATH_PREFIX
-            #   value: sport-sa/monitor
+            #   value: studio-a/monitor
           # The built-in MediaMTX (own mode) serves WHEP, HLS and ICE from this container.
           ports:
             - name: web

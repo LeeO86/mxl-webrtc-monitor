@@ -128,10 +128,11 @@ void ChannelBook::setRoute(int channel, LegKind kind, bool enable, std::string d
     leg.master_enable = enable;
     leg.domain_id = std::move(domainId);
     leg.flow_id = std::move(flowId);
-    if (!senderId.empty() || enable)
+    if (kind == LegKind::Video && leg.sender_id != senderId)
     {
-        leg.sender_id = std::move(senderId);
+        view->source_label.clear(); // the label of the sender before
     }
+    leg.sender_id = std::move(senderId);
     if (changed)
     {
         leg.domain_resolved = false;

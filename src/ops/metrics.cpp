@@ -26,6 +26,7 @@ std::string LatencyHistogram::render(std::string const& name, std::string const&
 {
     std::lock_guard const lock{mu_};
     std::ostringstream out;
+    out.precision(15); // the sum grows for ever; 6 digits would freeze its rate
     std::uint64_t cumulative = 0;
     for (std::size_t i = 0; i < sizeof(kBounds) / sizeof(kBounds[0]); ++i)
     {
@@ -56,7 +57,7 @@ void gaugeState(std::ostringstream& out, int channel, char const* kind, RunState
 
 std::string renderMetrics(Config const& cfg, std::vector<ChannelView> const& channels, std::string const& mxlVersion, std::string const& gstVersion,
     std::string const& encoderAvailable, std::vector<LatencyHistogram const*> const& latency, std::vector<std::uint64_t> const& fallbacks,
-    std::string const& previewMode)
+    std::string const& previewMode, Registration registration, bool timingTrusted)
 {
     (void)gstVersion;
     std::ostringstream out;
@@ -67,6 +68,15 @@ std::string renderMetrics(Config const& cfg, std::vector<ChannelView> const& cha
     out << "# HELP mxl_webrtc_monitor_simd_level CPU code of the preview conversion (MONITOR_SIMD).\n";
     out << "# TYPE mxl_webrtc_monitor_simd_level gauge\n";
     out << "mxl_webrtc_monitor_simd_level{level=\"" << simdName(previewSimd()) << "\"} 1\n";
+    out << "# HELP mxl_webrtc_monitor_timing_trusted 1 when the kernel's TAI offset is right (checked at the start).\n";
+    out << "# TYPE mxl_webrtc_monitor_timing_trusted gauge\n";
+    out << "mxl_webrtc_monitor_timing_trusted " << (timingTrusted ? 1 : 0) << "\n";
+    if (registration != Registration::NotUsed)
+    {
+        out << "# HELP mxl_webrtc_monitor_nmos_registered 1 while the registry has the node (only with a registry configured).\n";
+        out << "# TYPE mxl_webrtc_monitor_nmos_registered gauge\n";
+        out << "mxl_webrtc_monitor_nmos_registered " << (registration == Registration::Registered ? 1 : 0) << "\n";
+    }
     out << "# HELP mxl_webrtc_monitor_channel_state Current channel state.\n";
     out << "# TYPE mxl_webrtc_monitor_channel_state gauge\n";
     out << "# HELP mxl_webrtc_monitor_grains_read_total MXL video grains read (an interlaced flow: fields, two per frame).\n";
