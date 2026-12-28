@@ -43,6 +43,25 @@ TEST_CASE("mediamtx path list gives each channel's stream state")
     CHECK(mwm::mediamtxPathsFromList(R"({"items":{}})", "studio/mon").empty());
 }
 
+TEST_CASE("json: at most 64 open brackets")
+{
+    auto const error = [](std::string const& text) {
+        std::string err;
+        mwm::json::parse(text, &err);
+        return err;
+    };
+    CHECK(error(std::string(64, '[') + std::string(64, ']')).empty());
+    CHECK_FALSE(error(std::string(65, '[') + std::string(65, ']')).empty());
+    CHECK_FALSE(error(std::string(100000, '[')).empty());
+    std::string objects;
+    for (int i = 0; i < 60000; ++i)
+    {
+        objects += "{\"a\":";
+    }
+    CHECK_FALSE(error(objects).empty());
+    CHECK(error("[\"" + std::string(1000, '[') + "\\\"" + std::string(1000, '{') + "\"]").empty());
+}
+
 TEST_CASE("chunked http bodies are joined")
 {
     CHECK(mwm::decodeChunked("7\r\n{\"a\":1,\r\n6\r\n\"b\":2}\r\n0\r\n\r\n") == "{\"a\":1,\"b\":2}");

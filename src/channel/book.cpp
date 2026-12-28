@@ -66,6 +66,9 @@ void ChannelBook::reset(Config const& cfg)
                 view.dropped_queue = previous.dropped_queue;
                 view.dropped_late = previous.dropped_late;
                 view.resyncs = previous.resyncs;
+                view.missing_grains = previous.missing_grains;
+                view.video_reopens = previous.video_reopens;
+                view.audio_reopens = previous.audio_reopens;
                 view.read_lag = previous.read_lag;
                 view.encode_fps = previous.encode_fps;
                 view.bitrate_bps = previous.bitrate_bps;
@@ -221,7 +224,7 @@ void ChannelBook::setEncoder(int channel, std::string const& encoder)
     }
 }
 
-void ChannelBook::setCounters(int channel, std::uint64_t grains, std::uint64_t droppedQueue, std::uint64_t droppedLate, std::uint64_t resyncs, double lag, double fps, double bitrate)
+void ChannelBook::setCounters(int channel, std::uint64_t grains, std::uint64_t droppedQueue, std::uint64_t droppedLate, std::uint64_t resyncs, std::uint64_t missingGrains, double lag, double fps, double bitrate)
 {
     std::lock_guard const lock{mu_};
     if (auto* view = find(channel))
@@ -230,9 +233,19 @@ void ChannelBook::setCounters(int channel, std::uint64_t grains, std::uint64_t d
         view->dropped_queue = droppedQueue;
         view->dropped_late = droppedLate;
         view->resyncs = resyncs;
+        view->missing_grains = missingGrains;
         view->read_lag = lag;
         view->encode_fps = fps;
         view->bitrate_bps = bitrate;
+    }
+}
+
+void ChannelBook::countReopen(int channel, LegKind kind)
+{
+    std::lock_guard const lock{mu_};
+    if (auto* view = find(channel))
+    {
+        ++(kind == LegKind::Video ? view->video_reopens : view->audio_reopens);
     }
 }
 
