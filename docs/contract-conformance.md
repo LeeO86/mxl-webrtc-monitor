@@ -2,7 +2,7 @@
 
 How mxl-webrtc-monitor meets the contract for MXL media functions. Status: met, gap, or not applicable. § means `SPECIFICATION.md`. "Tested with the image" means by hand with the container image, not in CI.
 
-123 met, 15 gaps, 51 not applicable.
+122 met, 16 gaps, 51 not applicable.
 
 | Id | Status | Evidence |
 | --- | --- | --- |
@@ -30,7 +30,7 @@ How mxl-webrtc-monitor meets the contract for MXL media functions. Status: met, 
 | MXL-9 | not applicable | It writes no flows. |
 | MXL-10 | not applicable | It writes no flows. |
 | MXL-11 | not applicable | It writes no flows. |
-| MXL-12 | met | `tests/integration/reopen.py`: the new picture and sound within 3 s. A flow that comes back in another format is a new stream: published after 2.2 s, in the player after about 5 s. |
+| MXL-12 | met | `tests/integration/reopen.py`: the new picture and sound within 3 s. A flow that comes back in another format is a new stream: published after 2.2 s, in an RTSP player after about 5 s (a browser was not measured). |
 | MXL-13 | gap | Missing, late and dropped video grains are counted. Missing audio samples are heard as silence and are not counted. |
 | MXL-14 | met | `READ_OFFSET_GRAINS`. |
 | MXL-15 | met | Commit in `docker/Dockerfile` and `.github/workflows/ci.yaml`. |
@@ -80,7 +80,7 @@ How mxl-webrtc-monitor meets the contract for MXL media functions. Status: met, 
 | HLT-1 | met | Only the process counts. |
 | HLT-2 | met | `tests/integration/nmos_state.py`, `tests/unit/test_preview.cpp` "readyz". "Registered" means that the Query API has returned the node; after an unclean end this can still be the record of the old process. |
 | HLT-3 | met | Inputs and previews are not part of it. |
-| HLT-4 | met | `tests/integration/ui_slow_client.sh` (a stalled UI client, 1100 idle connections); a silent registry in `nmos_state.py`. Not measured under full GPU load. |
+| HLT-4 | gap | The NMOS port has no connection limit: about 1000 idle connections use up an open file limit of 1024, and `/livez` stops answering until they close. The web port is limited: `tests/integration/ui_slow_client.sh` (a stalled UI client, 1100 idle connections); a silent registry in `nmos_state.py`. Not measured under full GPU load. |
 | HLT-5 | not applicable | The start takes about a second. |
 | HLT-6 | met | README "Exit codes"; 75, 78 and 143 tested with the image. |
 | SHD-1 | met | 143 after 2.4 s, node deleted; tested with the image. There is no domain to remove. |
