@@ -15,6 +15,7 @@
 #include "util/httpclient.hpp"
 #include "util/jsonutil.hpp"
 #include "util/logging.hpp"
+#include "util/net.hpp"
 #include "version.hpp"
 
 #include <mxl/mxl.h>
@@ -250,6 +251,14 @@ int main(int argc, char** argv)
                 return 75;
             }
             mwm::log::info("tsl_listening", ports);
+        }
+        // nmos-cpp does not report a port that it cannot bind: the node would register with the API of another process.
+        if (cfg.nmos_enable && !(mwm::portFree(cfg.nmos_port) && mwm::portFree(cfg.nmos_port + 1)))
+        {
+            mwm::log::error("nmos_bind_failed", {{"port", std::to_string(cfg.nmos_port)}, {"websocket_port", std::to_string(cfg.nmos_port + 1)}});
+            tsl.stop();
+            server.stop();
+            return 75;
         }
         media.start();
         try

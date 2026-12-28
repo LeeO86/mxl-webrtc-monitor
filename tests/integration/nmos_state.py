@@ -72,12 +72,16 @@ def registry():
 
 
 def monitor():
-    process = start([BIN], "monitor.log", MXL_DOMAIN_SCAN_PATH=work + "/mxl", STATE_DIR=work + "/state", MONITOR_CHANNELS="1", HOST_ID="nmos-state",
-                    NMOS_SEED="nmos-state", ENCODER="x264", NMOS_REGISTRY_ADDRESS="127.0.0.1", NMOS_REGISTRY_PORT=str(REG), NMOS_PORT=str(NMOS),
-                    WEB_PORT=str(WEB), MEDIAMTX_RTSP_PORT=str(PORT + 30), MEDIAMTX_API_URL=f"http://127.0.0.1:{PORT + 31}",
-                    MEDIAMTX_WHEP_PORT=str(PORT + 34), MEDIAMTX_HLS_PORT=str(PORT + 35), MEDIAMTX_ICE_UDP_PORT=str(PORT + 36), SHUTDOWN_TIMEOUT_S="8")
+    process = launch("monitor.log")
     wait_for(lambda: http("/livez")[0] == 200 and http("/x-nmos/node/v1.3/self", NMOS)[0] == 200, 20, "start")
     return process
+
+
+def launch(log, web=WEB, state="/state"):
+    return start([BIN], log, MXL_DOMAIN_SCAN_PATH=work + "/mxl", STATE_DIR=work + state, MONITOR_CHANNELS="1", HOST_ID="nmos-state",
+                    NMOS_SEED="nmos-state", ENCODER="x264", NMOS_REGISTRY_ADDRESS="127.0.0.1", NMOS_REGISTRY_PORT=str(REG), NMOS_PORT=str(NMOS),
+                    WEB_PORT=str(web), MEDIAMTX_RTSP_PORT=str(PORT + 30), MEDIAMTX_API_URL=f"http://127.0.0.1:{PORT + 31}",
+                    MEDIAMTX_WHEP_PORT=str(PORT + 34), MEDIAMTX_HLS_PORT=str(PORT + 35), MEDIAMTX_ICE_UDP_PORT=str(PORT + 36), SHUTDOWN_TIMEOUT_S="8")
 
 
 def stop(process):
@@ -120,6 +124,9 @@ try:
     reg = registry()
     wait_for(lambda: ready()[0] == 200 and ready()[1]["nmos_registered"], 30, "ready after the registration")
     print("ok: 503 before the first registration, then 200")
+
+    expect(launch("second.log", web=PORT + 40, state="/state2").wait(15), 75, "exit code with NMOS_PORT in use")
+    print("ok: NMOS_PORT in use, exit 75")
 
     reg.kill()
     reg.wait()
