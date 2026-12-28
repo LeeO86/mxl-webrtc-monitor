@@ -14,7 +14,7 @@ Sources with gaps, and channels without video. No setting changes are needed.
 - **Two directories with the same domain id** (a mirror can carry the id of its origin): the one with the routed flow is read, an original before a mirror. When its flow gives nothing for 1 s, the monitor takes the same flow from another directory, if it is live there.
 - Flow files that another tool copied (invalid for MXL) are opened again at most every 2 s, not at every frame.
 - **A request with very deep JSON could end the process.** JSON with more than 64 open brackets is refused (400).
-- **Many open connections that send nothing no longer take `/livez`, `/readyz` and the web UI away.** A connection without a request is closed after 10 s, and at most 256 requests (the oldest is closed) and 256 UI clients are open at a time. A request body is at most 16 MiB.
+- **Many open connections on the web port that send nothing no longer take `/livez`, `/readyz` and the web UI away.** (The NMOS port has no such limit yet.) A connection without a request is closed after 10 s, and at most 256 requests (the oldest is closed) and 256 UI clients are open at a time. A request body is at most 16 MiB.
 - New metrics: `mxl_webrtc_monitor_missing_grains_total{channel}` and `mxl_webrtc_monitor_flow_reopens_total{channel,kind}`.
 - New `tests/integration/reopen.py` (CI): 21 cases that decode the channel's stream and read its meters.
 
