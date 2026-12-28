@@ -11,6 +11,7 @@ The flows and monitor.log stay in /dev/shm/mwm-reopen-* (a few MB).
 
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -332,8 +333,26 @@ def both_dead(writer):
     return OLD
 
 
+def copied(writer):
+    """Files copied by another tool are invalid for MXL at every read: no fast loop, then a real writer."""
+    end(writer)
+    for flow in (VIDEO, AUDIO):
+        path = f"{source}/{flow}.mxl-flow"
+        shutil.copytree(path, path + ".copy")
+        away(path)
+        os.rename(path + ".copy", path)
+    time.sleep(1)
+    before = metric("flow_reopens_total")
+    time.sleep(4)
+    if metric("flow_reopens_total") - before > 6:
+        raise AssertionError(f"opened {metric('flow_reopens_total') - before:.0f} times in 4 s")
+    flows_away()
+    write(NEW)
+    return NEW
+
+
 CASES = [pause, deleted, deleted_long, replaced, replaced_slower, replaced_raster, replaced_interlaced, replaced_after_invalid, killed,
-         domain_gone, domain_gone_long, renamed, same_activation, off_on, other_domain, origin_dead, mirror_dead, back_home, both_dead]
+         domain_gone, domain_gone_long, renamed, same_activation, off_on, other_domain, origin_dead, mirror_dead, back_home, both_dead, copied]
 
 
 # The channel's format after a case that changes it.

@@ -15,6 +15,8 @@
 #include <gst/gst.h>
 #include <gst/video/video.h>
 
+#include <sys/stat.h>
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -81,6 +83,28 @@ struct AudioFormat
 {
     int channels = 0;
     std::string label;
+};
+
+// MXL answers FLOW_INVALID at every read of a flow whose files another tool copied. The same data file is
+// opened again at most every 2 s; a new one at once.
+struct ReopenGuard
+{
+    ino_t inode = 0;
+    std::chrono::steady_clock::time_point at{};
+
+    bool allow(std::string const& flowDir)
+    {
+        struct stat file{};
+        auto const found = ::stat((flowDir + "/data").c_str(), &file) == 0 ? file.st_ino : ino_t{0};
+        auto const now = std::chrono::steady_clock::now();
+        if (found == inode && now - at < std::chrono::seconds(2))
+        {
+            return false;
+        }
+        inode = found;
+        at = now;
+        return true;
+    }
 };
 
 // The copy of the routed flow that was live last, when several directories have the routed domain id.
@@ -1070,7 +1094,8 @@ private:
                 {
                     mxlGrainInfo probe{};
                     std::uint8_t* probePayload = nullptr;
-                    if (mxlFlowReaderGetGrainNonBlocking(videoReader_, runtime.headIndex + 1, &probe, &probePayload) == MXL_ERR_FLOW_INVALID)
+                    if (mxlFlowReaderGetGrainNonBlocking(videoReader_, runtime.headIndex + 1, &probe, &probePayload) == MXL_ERR_FLOW_INVALID &&
+                        videoReopen_.allow(flowDir(videoPath_, videoFlow_)))
                     {
                         log::info("flow_reopen", {{"channel", std::to_string(index_)}, {"kind", "video"}, {"flow", route.flow_id}});
                         book_.countReopen(index_, LegKind::Video);
@@ -1418,7 +1443,8 @@ private:
                 {
                     audioProbeAt_ = steadyNow;
                     mxlWrappedMultiBufferSlice probe{};
-                    if (mxlFlowReaderGetSamplesNonBlocking(audioReader_, runtime.headIndex + 1, 1, &probe) == MXL_ERR_FLOW_INVALID)
+                    if (mxlFlowReaderGetSamplesNonBlocking(audioReader_, runtime.headIndex + 1, 1, &probe) == MXL_ERR_FLOW_INVALID &&
+                        audioReopen_.allow(flowDir(audioPath_, audioFlow_)))
                     {
                         log::info("flow_reopen", {{"channel", std::to_string(index_)}, {"kind", "audio"}, {"flow", route.flow_id}});
                         book_.countReopen(index_, LegKind::Audio);
@@ -1533,11 +1559,13 @@ private:
     std::string videoPath_;
     std::string videoFlow_;
     LiveCopy videoCopy_;
+    ReopenGuard videoReopen_;
     mxlInstance audioInstance_ = nullptr;
     mxlFlowReader audioReader_ = nullptr;
     std::string audioPath_;
     std::string audioFlow_;
     LiveCopy audioCopy_;
+    ReopenGuard audioReopen_;
     std::uint64_t audioHeadSeen_ = MXL_UNDEFINED_INDEX;           // audio head at the last pass
     std::chrono::steady_clock::time_point audioHeadAt_{};         // when it last moved
     std::chrono::steady_clock::time_point audioProbeAt_{};        // last stale-flow check (1.4.1)

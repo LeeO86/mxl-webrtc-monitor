@@ -12,8 +12,9 @@ Sources with gaps, and channels without video. No setting changes are needed.
 - **The meters go to zero when the audio stops.** They showed the last level for ever.
 - **A source that comes back after a long time is shown within 3 s**: the pause between two tries is at most 1 s (was 5 s).
 - **Two directories with the same domain id** (a mirror can carry the id of its origin): the one with the routed flow is read, an original before a mirror. When its flow gives nothing for 1 s, the monitor takes the same flow from another directory, if it is live there.
+- Flow files that another tool copied (invalid for MXL) are opened again at most every 2 s, not at every frame.
 - New metrics: `mxl_webrtc_monitor_missing_grains_total{channel}` and `mxl_webrtc_monitor_flow_reopens_total{channel,kind}`.
-- New `tests/integration/reopen.py` (CI): 20 cases that decode the channel's stream and read its meters.
+- New `tests/integration/reopen.py` (CI): 21 cases that decode the channel's stream and read its meters.
 
 ## 1.4.3
 
