@@ -26,11 +26,11 @@ Every listening port is an environment variable. Two monitors on one host need d
 | 8912/udp | `TSL_UDP_PORT` | TSL UMD 5.0 tally, only with `TSL_ENABLE=true` |
 | 8913/tcp | `TSL_TCP_PORT` | TSL UMD 5.0 tally (DLE/STX framing), only with `TSL_ENABLE=true` |
 
-These defaults do not collide with mxl-decklink (8080, 3212), mxl-st2110-gateway (8090), mxl-fabrics-agent (8095, 3232), mxl-multiviewer (8110, 3262, TSL 8910 and 8911) or FlowXer (9620). The TSL defaults are not the multiviewer's 8910/8911 because both repos run with host networking, so a monitor and a multiviewer on one host would otherwise fight over the same ports. If `WEB_PORT`, `NMOS_PORT` or, with `TSL_ENABLE=true`, a TSL port cannot be bound, the process exits 75. The `MEDIAMTX_*` ports are the built-in MediaMTX's (own mode); it binds them itself, and until its API answers, `/readyz` stays 503. In shared mode (`PREVIEW_PUBLISH_URL` set) no MediaMTX runs here: the monitor needs only the web, NMOS and TSL ports.
+These defaults do not collide with mxl-decklink (8080, 3212), mxl-st2110-gateway (8090), mxl-fabrics-agent (8095, 3232), mxl-multiviewer (8110, 3262, TSL 8910 and 8911) or FlowXer (9620). The TSL defaults are not the multiviewer's 8910/8911 because both repos run with host networking, so a monitor and a multiviewer on one host would otherwise fight over the same ports. If `WEB_PORT`, `NMOS_PORT` or, with `TSL_ENABLE=true`, a TSL port cannot be bound, the process exits 75. The `MEDIAMTX_*` ports are the built-in MediaMTX's (own mode); it binds them itself, and while one is taken it is started again and again: `/statusz` and the web UI show it, the monitor does not exit. In shared mode (`PREVIEW_PUBLISH_URL` set) no MediaMTX runs here: the monitor needs only the web, NMOS and TSL ports.
 
 ## Settings
 
-Environment, then `MONITOR_CONFIG_FILE`, then the defaults below. Unknown environment variables are ignored. Invalid values exit 78. There are no secrets.
+Environment, then `MONITOR_CONFIG_FILE`, then the defaults below. Unknown environment variables are ignored. Invalid values exit 78. There are no secrets. A change of a key in this table needs a restart; the channel keys (`CH<n>_*`, below the table) apply at once when they are changed over the API or the web UI.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -50,7 +50,7 @@ Environment, then `MONITOR_CONFIG_FILE`, then the defaults below. Unknown enviro
 | `PREVIEW_WHEP_URL` | empty | browser WHEP base, no path. Empty: `http://MONITOR_PUBLIC_IP:MEDIAMTX_WHEP_PORT`. A TLS hostname is allowed |
 | `PREVIEW_HLS_URL` | empty | browser HLS base, no path. Empty: `http://MONITOR_PUBLIC_IP:MEDIAMTX_HLS_PORT`. A TLS hostname is allowed |
 | `WIDGET_FRAME_ANCESTORS` | `'self'` | CSP `frame-ancestors` of the `/widget` pages ([Widgets](#widgets)) |
-| `STATE_DIR` | `/config` | `is05.json` and, by default, `mediamtx.yml` |
+| `STATE_DIR` | `/config` | `is05.json` (the connections; keep this file) and, by default, `mediamtx.yml` (made at every start) |
 | `SHUTDOWN_TIMEOUT_S` | 10 | SIGTERM budget |
 | `MXL_CLEANUP_ON_EXIT` | false | accepted; this monitor has no output domain to remove |
 | `NMOS_LABEL` | empty | node label and device label prefix |
@@ -101,7 +101,7 @@ Channel keys are `CH<n>_VIDEO_LABEL`, `_AUDIO_LABEL`, `_PREVIEW_HEIGHT`, `_VIDEO
 
 `GET /api/v1/info` has the version, `label` (the node label), the MXL, nmos-cpp, GStreamer and MediaMTX versions, the available encoders and `simd` (the preview conversion's code, `avx2` or `scalar`). Each channel in `GET /api/v1/channels` (and on the WebSocket) has its settings, both IS-05 legs (`state`: `not_routed`, `waiting`, `no_signal`, `running` or `unsupported`; `reason`, `master_enable`, domain, flow, sender), format, `interlace_mode` and `field_preview` (see [Interlaced inputs](#interlaced-inputs)), encoder, viewers, `mediamtx` (`ready` and `tracks` of its MediaMTX path), playback URLs, meters (peak and RMS per input channel), `preview` (`path` of the stream, its publish `state` and the last `error`) and the TSL tally: `tsl_lh`, `tsl_rh`, `tsl_text_tally` (0 off, 1 red, 2 green, 3 amber), `tally` (the border colour) and `tsl_text` (the label). `PATCH /api/v1/channels/{n}` takes the channel settings (`video_label`, `audio_label`, `preview_height`, `video_bitrate_kbps`, `audio_bitrate_kbps`, `max_fps`, `audio_pair`, `downmix`, `overlay`, `overlay_label`, `overlay_source`, `overlay_format`, `tally_text`). `PUT /api/v1/config` replaces the configuration file with the given keys. A rejected change leaves the settings as they were.
 
-`/readyz` is 200 only when the MXL root is a directory, the built-in MediaMTX answers (own mode; a shared MediaMTX is not part of readiness), and, when `NMOS_REGISTRY_ADDRESS` is set, the Query API returns this node. `/statusz` has `preview`: the `mode` (`own` or `shared`), `publish_url`, `path_prefix`, in own mode `mediamtx` (`running`, `restarts`), and per channel `streams` (`channel`, `path`, `state`, `error`). Export is one JSON document with `version`, `settings` and `secrets_included: false`. Import restores settings and channels into `MONITOR_CONFIG_FILE` and skips keys set by the environment. There is nothing secret to omit.
+`/readyz` is 200 when the MXL root is a directory and, when `NMOS_REGISTRY_ADDRESS` is set, the Query API has returned this node once since the start; before that it is 503, and the body says which part is `false` (`mxl_root`, `nmos`). A registry that is lost later does not change the code: `nmos_registered` in the body and the metric `mxl_webrtc_monitor_nmos_registered` show it. `mediamtx` in the body is for information only, a failed preview does not make the monitor unready. `timing_trusted` is false (also as metric, and `timing_untrusted` in the log) when the host's TAI offset is not 37 s at the start: MXL counts in TAI, and grain indexes of other hosts do not fit then. `/statusz` has `preview`: the `mode` (`own` or `shared`), `publish_url`, `path_prefix`, in own mode `mediamtx` (`running`, `restarts`), and per channel `streams` (`channel`, `path`, `state`, `error`). Export is one JSON document with `version`, `settings` and `secrets_included: false`. Import restores settings and channels into `MONITOR_CONFIG_FILE` and skips keys set by the environment. There is nothing secret to omit.
 
 ## Web UI
 
@@ -117,10 +117,10 @@ Edits stay in the page until they are applied, also across tab switches and reco
 
 ## Previews
 
-The channels publish their streams over RTSP (TCP) to MediaMTX, which serves them to browsers by WHEP (WebRTC) and low-latency HLS. Each stream is the MediaMTX path `<PREVIEW_PATH_PREFIX>/ch<n>`, for example `test-all/mon/ch1`. There are two modes, chosen at start:
+The channels publish their streams over RTSP (TCP) to MediaMTX, which serves them to browsers by WHEP (WebRTC) and low-latency HLS. Each stream is the MediaMTX path `<PREVIEW_PATH_PREFIX>/ch<n>`, for example `studio/mon/ch1`. There are two modes, chosen at start:
 
 - **Own** (`PREVIEW_PUBLISH_URL` empty, the default): the process starts the MediaMTX that is built into the image (`/usr/local/bin/mediamtx`, the official 1.20.1 binary, MIT licence in `/usr/share/doc/mediamtx/`) as a child process with the generated `MEDIAMTX_CONFIG_PATH`, and starts it again when it exits (after 1 s, up to 10 s). No sidecar container is needed. It binds `MEDIAMTX_RTSP_PORT` and the API on 127.0.0.1 and WHEP, HLS and ICE on every address. Outside the image, `mediamtx` must be on `PATH`.
-- **Shared** (`PREVIEW_PUBLISH_URL` set, e.g. `rtsp://mxl-mediamtx.mxl-platform.svc:8554`): the channels publish there and no MediaMTX runs here. That MediaMTX must accept publishing on any path without credentials, and allow the UI's origin for WHEP and HLS (CORS). Set `PREVIEW_WHEP_URL` and `PREVIEW_HLS_URL` to its public bases. With `MEDIAMTX_API_URL` set to its API, the channels show viewers and stream state; without, they do not.
+- **Shared** (`PREVIEW_PUBLISH_URL` set, e.g. `rtsp://mediamtx.example.com:8554`): the channels publish there and no MediaMTX runs here. That MediaMTX must accept publishing on any path without credentials, and allow the UI's origin for WHEP and HLS (CORS). Set `PREVIEW_WHEP_URL` and `PREVIEW_HLS_URL` to its public bases. With `MEDIAMTX_API_URL` set to its API, the channels show viewers and stream state; without, they do not.
 
 The page plays `<PREVIEW_WHEP_URL>/<prefix>/ch<n>/whep` and falls back to `<PREVIEW_HLS_URL>/<prefix>/ch<n>/index.m3u8`. Empty bases are the own MediaMTX on `MONITOR_PUBLIC_IP`, with the hostname replaced by the page's.
 
@@ -146,9 +146,9 @@ Operator screens embed single components of the monitor. `GET /widgets` lists th
 [{"id":"channel","title":"Monitor channel","params":{"type":"object","properties":{"ch":{"type":"integer","minimum":1,"maximum":4,"title":"Channel"},"labels":{"type":"boolean","default":true,"title":"Label and tally lamps"},"meters":{"type":"boolean","default":true,"title":"Audio meters"}},"required":["ch"]},"min_size":{"w":320,"h":200},"version":"1.3.0"}]
 ```
 
-`GET /widget/channel?ch=<n>[&labels=false][&meters=false][&theme=dark|light|transparent]` is one channel without the app around it: the WebRTC picture (HLS fallback, muted), the title with the label and the TSL lamps (`labels`), the tally border and text tally (the rules of the Multiview tile), and the audio meters (`meters`). It fills its frame; about 320×200 is the smallest useful size. `theme` forces dark or light colours, or dark colours on a transparent background; without it the widget follows the browser. The page uses this monitor's own API on the same origin (no CORS). An invalid parameter answers 400, another widget id 404.
+`GET /widget/channel?ch=<n>[&labels=false][&meters=false][&theme=dark|light|transparent]` is one channel without the app around it: the WebRTC picture (HLS fallback, muted), the title with the label and the TSL lamps (`labels`), the tally border and text tally (the rules of the Multiview tile), and the audio meters (`meters`). It fills its frame; about 320×200 is the smallest useful size. `theme` forces dark or light colours, or dark colours on a transparent background; without it the widget follows the browser. The page uses this monitor's own API on the same origin. While the connection to the monitor is lost, the widget is covered with that message and connects again by itself. An invalid parameter answers 400, another widget id 404.
 
-The `/widget` pages carry `Content-Security-Policy: frame-ancestors <WIDGET_FRAME_ANCESTORS>` (default `'self'`) and no `X-Frame-Options`, so only the listed origins may frame them, for example `WIDGET_FRAME_ANCESTORS="'self' https://designer.example.com"`. The rest of the app is unchanged. The widget posts `{type: "widget-ready"}` and `{type: "widget-size", w, h}` to the framing page.
+The `/widget` pages carry `Content-Security-Policy: frame-ancestors <WIDGET_FRAME_ANCESTORS>` (default `'self'`) and no `X-Frame-Options`, so only the listed origins may frame them, for example `WIDGET_FRAME_ANCESTORS="'self' https://designer.example.com"`. The same origins may read `GET /widgets` from their pages (CORS); other methods there answer 405. The rest of the app is unchanged. The widget posts `{type: "widget-ready"}` and `{type: "widget-size", w, h}` to the framing page.
 
 ## Tally (TSL)
 
@@ -177,7 +177,7 @@ Shutdown stops the media threads and releases MXL readers, erases the node from 
 
 ## Platform
 
-The monitor uses the host network because browsers send ICE to `MONITOR_PUBLIC_IP` (the node IP). Set `NMOS_HOST_ADDRESS` to that same IP. Set `NMOS_SEED` to `<production>-<function>`, `NMOS_LABEL`, and `NMOS_TAGS` for the production and function. Point `NMOS_REGISTRY_ADDRESS` at the platform registry and leave DNS-SD off. Query defaults to the registration port plus one. For the platform's shared MediaMTX set `PREVIEW_PUBLISH_URL` (its RTSP service), `PREVIEW_PATH_PREFIX` to `<production>/<function>`, `PREVIEW_WHEP_URL` and `PREVIEW_HLS_URL` to its public bases, and optionally `MEDIAMTX_API_URL` to its API; then the monitor needs only its web, NMOS and TSL ports. For operator screens set `WIDGET_FRAME_ANCESTORS` to `'self' https://designer.<fqdn>`. Mount `/Volumes/mxl` read-only and a writable `/config` at `STATE_DIR`. `terminationGracePeriodSeconds` must be greater than `SHUTDOWN_TIMEOUT_S`. For tally, set `TSL_ENABLE=true` and give `TSL_UDP_PORT` and `TSL_TCP_PORT` per instance like the other ports (a UDP and a TCP port may have the same number). The process runs as uid 1000 and does not need extra capabilities or `hostIPC`. It does not create an MXL domain. `deploy/mxl-webrtc-monitor.yaml` is an example.
+The monitor does not need the host network. In shared mode it needs its web, NMOS (`NMOS_PORT` and the next port) and TSL ports, published with the same numbers, and `NMOS_HOST_ADDRESS` set to the address that others reach them at. In own mode also the WHEP, HLS and ICE ports (ICE as UDP and TCP), with `MONITOR_PUBLIC_IP` set to that address. The examples use the host network because it needs no port list. Set `NMOS_SEED` to `<production>-<function>`, `NMOS_LABEL`, and `NMOS_TAGS` for the production and function. Point `NMOS_REGISTRY_ADDRESS` at the platform registry and leave DNS-SD off. Query defaults to the registration port plus one. For the platform's shared MediaMTX set `PREVIEW_PUBLISH_URL` (its RTSP service), `PREVIEW_PATH_PREFIX` to `<production>/<function>`, `PREVIEW_WHEP_URL` and `PREVIEW_HLS_URL` to its public bases, and optionally `MEDIAMTX_API_URL` to its API; then the monitor needs only its web, NMOS and TSL ports. For operator screens set `WIDGET_FRAME_ANCESTORS` to `'self' https://designer.<fqdn>`. Mount `/Volumes/mxl` read-only and a writable `/config` at `STATE_DIR`. `terminationGracePeriodSeconds` must be greater than `SHUTDOWN_TIMEOUT_S`. For tally, set `TSL_ENABLE=true` and give `TSL_UDP_PORT` and `TSL_TCP_PORT` per instance like the other ports (a UDP and a TCP port may have the same number). The process runs as uid 1000 and does not need extra capabilities or `hostIPC`. It works with a read-only root file system and a writable `/tmp` of 16 MiB. It does not create an MXL domain. `deploy/mxl-webrtc-monitor.yaml` is an example.
 
 WebRTC needs UDP from the browser to the ICE port. If UDP is blocked, the page falls back to HLS, which is ordinary HTTP.
 
@@ -226,6 +226,10 @@ Repeat for the audio receiver if you want sound. The multiviewer plays WHEP and 
 `deploy/mxl-webrtc-monitor.yaml` is a one-replica Deployment of the monitor (its MediaMTX built in, no sidecar), host networking, the MXL root mounted read-only, a writable `/config`, probes on `/livez` and `/readyz`, and uid 1000. Pin it to a node with `nodeName` in the platform overlay. GPU is optional: set `runtimeClassName: nvidia` and `nvidia.com/gpu: 1`. The process starts on CPU encoding when NVENC is absent.
 
 `deploy/monitoring/servicemonitor.yaml` scrapes `/metrics`. `deploy/grafana/mxl-webrtc-monitor.json` graphs state, lag, drops, encode fps, latency, bitrate and viewers. MediaMTX metrics are a separate scrape.
+
+## Contract
+
+[`docs/contract-conformance.md`](docs/contract-conformance.md) lists the requirements of the contract for MXL media functions, with status and evidence.
 
 ## Build
 
@@ -277,6 +281,6 @@ Lab run 2026-10-13, same host: the preview conversion alone (`mwm-preview-bench`
 | 720p50, NV12 | 3.01 | 1.40 | 0.151 → 0.070 |
 | 2160p50, NV12 | 6.73 | 2.76 | 0.337 → 0.138 |
 
-That is about 0.1 cores less per 1080p50 channel, 1.6 cores for 16 channels. The AVX2 code uses no gather instructions: with the Downfall (GDS) microcode they are slow on Intel CPUs up to Ice Lake (this Xeon, the platform's i9-9900K), and a first version with gathers reached only 1.8× here.
+That is about 0.1 cores less per 1080p50 channel, 1.6 cores for 16 channels. The AVX2 code uses no gather instructions: with the Downfall (GDS) microcode they are slow on Intel CPUs up to Ice Lake (this Xeon, an i9-9900K), and a first version with gathers reached only 1.8× here.
 
 The same day, the running monitor built from this change (x264, so no GPU; 8 channels of 1080p50, video only, from the test player and the lab writers; pinned to 5 cores and their hyperthreads; 30 s, two runs each, the same values): `MONITOR_SIMD=scalar` 4.34 cores, `auto` (AVX2) 3.37 cores, that is 0.54 → 0.42 cores per channel (−22 %). 400 encoded fps and no drops in both; the mean encode latency went from 2.8 to 2.4 ms. NVENC was not measured; there the conversion is a larger share of the process (about 60 % in 1.0.3).

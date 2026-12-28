@@ -1,5 +1,25 @@
 # Changelog
 
+## [Unreleased]
+
+Health, NMOS state and files as the contract for media functions asks (`docs/contract-conformance.md`). No setting changes are needed.
+
+### Changes
+
+- **`/readyz` stays 200 when the registry is lost.** It needs the MXL root and one registration since the start. The body has `nmos_registered`, and there is the new metric `mxl_webrtc_monitor_nmos_registered` (0 or 1, only with a registry).
+- **MediaMTX is no longer part of `/readyz`**, also in own mode. The body still has `mediamtx`, and `/statusz`, the web UI and the metrics show the state of the previews.
+- **The TAI offset of the host is checked at the start** (37 s): log `timing_untrusted`, `timing_trusted` in `/readyz` and the metric `mxl_webrtc_monitor_timing_trusted`. The start goes on.
+- **Widgets:** `/widgets` answers CORS for the origins in `WIDGET_FRAME_ANCESTORS` and 405 for other methods; a widget shows clearly when the connection is lost.
+- A version tag also makes the GitHub release, after checks of the version, the changelog and the image tag.
+
+### Fixes
+
+- **A registry that does not answer no longer holds up the web UI.** The main loop asked it once per channel and waited up to 0.7 s each time; the registry and MediaMTX are now asked by a thread of their own.
+- **A receiver that is switched off with `sender_id: null` forgets the sender.** The API still showed the old one, and after a restart IS-05 `/active` had it again. A new sender no longer shows the label of the old one until the registry answers.
+- **A full disk no longer destroys the settings file.** It was emptied before it was written. `is05.json` and the settings file are now synced to a temporary file and renamed, and a change that cannot be saved is not applied. `PUT /api/v1/config` no longer needs `/tmp`.
+- **An `NMOS_PORT` that is in use ends the start with exit 75**, as documented (also `NMOS_PORT` + 1). The monitor went on and registered a node whose API was the other process.
+- The sum of the latency histogram is no longer rounded to 6 digits.
+
 ## 1.4.3
 
 ### Fixes
@@ -27,14 +47,14 @@ Interlaced inputs. No setting changes are needed; progressive inputs are read as
 - With the first-field preview only the shown field (grain 2k) has to be there and valid: a missing or invalid second field does not turn the frame into a slate. The woven preview needs both.
 - **A video read that stays too late no longer spins a core** (also in 1.4.0). After a too-late (or other failed) read the reader retried at once, without updating the state or publishing anything. With `READ_OFFSET_GRAINS` beyond the flow's ring (MXL keeps 200 ms by default: 5 grains at 25p, 10 fields at 1080i25), every read is too late: one core at 100 %, the channel left in its last state (`waiting` right after a route) and no stream published (lab, 1080p25 with `READ_OFFSET_GRAINS=10`). Now a failed read updates the state (`no_signal` with a slate after 500 ms without a good grain, at most one slate per frame period so the stream's timestamps keep real time) and a too-late retry waits one grain (lab, same case: 23 retries per second, 22 % CPU with the slate encode, `no_signal`, publishing). While a channel stays too late, `resyncs_total` and `grains_dropped_total{reason="too_late"}` rise about once per grain.
 - **A flow made again under the same id is read again** (also in 1.4.0). A writer that restarts may delete its flow and create it again with the same id (mxl-test-player keeps its flow ids). The reader kept the deleted flow, whose head had stopped, and the channel stayed `no_signal` for good (lab, 1.4.0 on a mxl-test-player 1.2.1 flow with `MXL_CLEANUP_ON_EXIT=false`: no_signal after `docker restart` and after `docker kill` + `start`; it recovered only when the player removed and re-created its domain). Now, while a head has stopped, the reader asks MXL whether the flow on disk is still the one it reads (one non-blocking read past the head; video once per pass, audio at most every 80 ms) and opens it again when it is not (log `flow_reopen`, at most one per frame). While the flow is gone the channel is now `waiting` (`flow_not_found`) instead of `no_signal`, and it retries with the backoff (250 ms doubling to 5 s): after a short restart it runs again within a few frames, after a long gap within about 5 s. Lab, same restarts: video and audio running again with no rebuild. Integration: about 0.1 s after the writer restarts, with the flow alone or the whole domain made again.
-- **The IS-04 receiver subscription is restored with the route** (also in 1.4.0). A start that restores the routes from `is05.json` set IS-05 `/active` but left the IS-04 `subscription` at `active: false` and no `sender_id` (platform test-all, channel 2 audio). It now matches IS-05 `/active`, as after an IS-05 activation.
+- **The IS-04 receiver subscription is restored with the route** (also in 1.4.0). A start that restores the routes from `is05.json` set IS-05 `/active` but left the IS-04 `subscription` at `active: false` and no `sender_id` (seen in a test production). It now matches IS-05 `/active`, as after an IS-05 activation.
 - For an interlaced flow `READ_OFFSET_GRAINS` counts frames (the delay in time stays that of a progressive flow of the same frame rate); `grains_read_total` and `read_lag_grains` count grains (fields).
 - `mxl-flow-writer` (test tool) writes interlaced flows (`tff` or `bff` as the ninth argument). `tests/integration/interlaced.sh` (CI) decodes the tff and bff previews and checks the rates, the first field, the woven field order and the unsupported flows (`grain_too_small` and `format_mismatch`), and a flow read too late every time (`no_signal`, a 25 fps slate stream, at most one retry per field, then the picture back at 25 fps without a pipeline rebuild when the channel is routed to a flow of the same format), a flow deleted and made again under the same id (also with its domain directory: running again within 2 s), and the IS-04 subscription after a restart.
 - The Compose and Kubernetes examples use the `1.4.1` image.
 
 ## 1.4.0
 
-The preview conversion with AVX2 (plan G). No setting changes are needed; the output is byte for byte the same.
+The preview conversion with AVX2. No setting changes are needed; the output is byte for byte the same.
 
 - **AVX2 preview conversion.** `v210ToPreview` (v210 to the encoder's 4:2:0 picture) has an AVX2 version. The image stays plain x86-64 and picks it at start when the CPU has AVX2; otherwise the scalar code runs. Both give the same bytes. Lab Xeon Gold 6136, 1080p50 to 960×540: 3.2–3.5 → 1.2 ms per frame, about 0.1 cores less per channel (README, "Hardware check").
 - `MONITOR_SIMD` (`auto`, `avx2` or `scalar`; default `auto`, environment only) overrides the choice. The start logs it (`"event":"simd"`), `/api/v1/info` has `simd`, and the new metric `mxl_webrtc_monitor_simd_level{level}` is 1.
@@ -43,11 +63,11 @@ The preview conversion with AVX2 (plan G). No setting changes are needed; the ou
 
 ## 1.3.0
 
-The platform's shared-preview contract (platform spec §11.5, D-185) and the first operator-screen widget. Backwards compatible: the 1.2.0 setting names stay as aliases.
+The platform's shared-preview contract (`PREVIEW_*`) and the first operator-screen widget. Backwards compatible: the 1.2.0 setting names stay as aliases.
 
 - **MediaMTX is built in.** The image carries the official MediaMTX 1.20.1 binary (`/usr/local/bin/mediamtx`, MIT licence in `/usr/share/doc/mediamtx/`, about 55 MB). Without `PREVIEW_PUBLISH_URL` (own mode, the default) the monitor starts it as a child process with the generated config, starts it again when it exits (1 s, doubling to 10 s) and stops it on shutdown. No sidecar container is needed. Its RTSP ingest is `127.0.0.1:MEDIAMTX_RTSP_PORT` (new, default 8554); the other `MEDIAMTX_*` ports are unchanged.
-- **Shared mode.** `PREVIEW_PUBLISH_URL` (e.g. `rtsp://mxl-mediamtx.mxl-platform.svc:8554`) publishes the channels to that MediaMTX and starts none here. `/readyz` then does not depend on MediaMTX; `MEDIAMTX_API_URL` is used only when set (viewers, stream state).
-- **Stream paths** are `<PREVIEW_PATH_PREFIX>/ch<n>` (default prefix `mxl-webrtc-monitor`, e.g. `test-all/mon/ch1` with `test-all/mon`). The page and the API's `playback` URLs follow; external links to `/ch<n>/...` need the prefix.
+- **Shared mode.** `PREVIEW_PUBLISH_URL` (e.g. `rtsp://mediamtx.example.com:8554`) publishes the channels to that MediaMTX and starts none here. `/readyz` then does not depend on MediaMTX; `MEDIAMTX_API_URL` is used only when set (viewers, stream state).
+- **Stream paths** are `<PREVIEW_PATH_PREFIX>/ch<n>` (default prefix `mxl-webrtc-monitor`, e.g. `studio/mon/ch1` with `studio/mon`). The page and the API's `playback` URLs follow; external links to `/ch<n>/...` need the prefix.
 - **Setting names.** `PREVIEW_PUBLISH_URL`, `PREVIEW_PATH_PREFIX`, `PREVIEW_WHEP_URL` and `PREVIEW_HLS_URL`, the same in every repo with browser previews. `MEDIAMTX_RTSP_URL`, `MONITOR_WHEP_PUBLIC_URL` and `MONITOR_HLS_PUBLIC_URL` stay accepted as aliases; the new name wins when both are set. A 1.2.0 sidecar deployment sets `MEDIAMTX_RTSP_URL`, so it runs in shared mode against its sidecar, which still gets its config. A sidecar deployment without `MEDIAMTX_RTSP_URL` should drop the sidecar: the built-in MediaMTX takes the same ports.
 - **Publish state.** Each channel reports `connecting`, `publishing` or `error` (with the error) for its RTSP publish: `preview` in `/api/v1/channels` and the events, `preview` in `/statusz` (mode, publish URL, prefix, the built-in MediaMTX's `running` and `restarts`, the streams), and the metrics `mxl_webrtc_monitor_preview_mode{mode}` and `mxl_webrtc_monitor_preview_publish_state{channel,state}`.
 - **Widgets.** `GET /widgets` lists the operator-screen widgets; `GET /widget/channel?ch=<n>[&labels=][&meters=][&theme=dark|light|transparent]` is one channel's tile without the app around it (picture, label, TSL lamps, tally border and text tally, meters), using the monitor's own API. The `/widget` routes send `Content-Security-Policy: frame-ancestors <WIDGET_FRAME_ANCESTORS>` (new, default `'self'`) and no `X-Frame-Options`. The widget posts `widget-ready` and `widget-size` to its parent.
@@ -56,7 +76,7 @@ The platform's shared-preview contract (platform spec §11.5, D-185) and the fir
 
 ## 1.2.0
 
-TSL UMD 5.0 tally per channel (platform request T3). Off by default, so existing deployments are unchanged.
+TSL UMD 5.0 tally per channel. Off by default, so existing deployments are unchanged.
 
 - Tally receiver, the same as mxl-multiviewer 1.3.0's: `TSL_ENABLE=true` listens on `TSL_UDP_PORT` (default 8912) and `TSL_TCP_PORT` (default 8913, DLE/STX framing; DLE/ETX is accepted, not required). UTF-16LE labels (surrogate pairs included) become UTF-8; screen control data and control data messages are skipped. With an empty `TSL_MAP`, display index `i` is channel `i+1` (0-based, as in the multiviewer); `TSL_MAP` (`display:channel` pairs) maps them otherwise, and `TSL_SCREEN` (default -1: every screen) accepts one screen only. A TSL port that cannot be bound exits 75; an invalid `TSL_MAP` or `TSL_SCREEN` exits 78.
 - The defaults are not the multiviewer's 8910/8911: both run with host networking, and a monitor and a multiviewer on one host would otherwise collide.
