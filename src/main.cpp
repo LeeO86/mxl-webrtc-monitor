@@ -344,12 +344,14 @@ int main(int argc, char** argv)
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
         ::alarm(static_cast<unsigned>(cfg.shutdown_timeout_s));
+        // At the same time: a preview server that does not answer holds up media.stop(), and the node still has to leave the registry.
+        std::thread leaveRegistry([&nmos] { nmos.stop(); });
         media.stop();
         if (cfg.mxl_cleanup_on_exit)
         {
             mwm::log::info("mxl_cleanup_skipped", {{"reason", "monitor owns no output domain"}});
         }
-        nmos.stop();
+        leaveRegistry.join();
         poll.join();
         tsl.stop();
         server.stop();

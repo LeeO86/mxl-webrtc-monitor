@@ -395,7 +395,7 @@ after the channel is un-routed.
 
 `/livez` is 503 with the thread's name when a video or audio thread of a channel has not moved
 for 10 s (`src/util/heartbeat.hpp`: each thread writes the time after every turn of its loop;
-nothing counts before the end of the first turn and during the stop), else 200.
+nothing counts before the end of the first turn, while a pipeline is closed or built, and during the stop), else 200.
 `/readyz` (ready = MXL root mounted and, with a registry set, the node registered
 once since the start), `/statusz`, `/metrics` — on `WEB_PORT`. The body of `/readyz` also has
 `mediamtx`, `timing_trusted` (the kernel's TAI offset was 37 s at the start) and, with a

@@ -26,6 +26,8 @@ Yes/no settings (`true`/`false`, `1`/`0`, `yes`/`no`, `on`/`off`) and `LOG_LEVEL
 ### Fixes
 
 - A stop with an open request to the web server (`/api/v1/info`, `/api/v1/nmos`, `/metrics`) could use memory that was freed already and end in a crash: the web server did not wait for its requests. One unexplained exit 139 in 100 test runs may have come from this; it could not be repeated.
+- A preview that is closed or built anew waits at most 5 s for an answer of the preview server, not 20 s, and this time does not count for `/livez`: a MediaMTX that hangs cannot restart the pod.
+- A stop with a MediaMTX that hangs still takes the node out of the registry: both run at the same time.
 - A stop during the start ends with 143. As the first process of a container the monitor ignored the signal until its NMOS node was ready.
 - The label of a sender that the channel no longer has is not shown any more after a quick switch.
 - An `is05.json` that cannot be read is kept as `is05.json.invalid` instead of being overwritten by the next connection.
