@@ -79,6 +79,8 @@ async function copy(text) {
           </div>
         </div>
 
+        <div v-if="c.label_duplicate" class="warnbox">Another channel has the same video or audio label.</div>
+
         <div class="group-caption">Video preview (H.264)</div>
         <div class="fields grid">
           <div>

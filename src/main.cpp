@@ -27,7 +27,9 @@
 #include <csignal>
 #include <filesystem>
 #include <iostream>
+#include <map>
 #include <memory>
+#include <set>
 #include <thread>
 #include <unistd.h>
 
@@ -95,6 +97,27 @@ bool refreshViewers(mwm::Config const& cfg, mwm::ChannelBook& book)
         }
     }
     return true;
+}
+
+// One warning per label that several channels get.
+void warnDuplicateLabels(mwm::Config const& cfg, std::map<std::string, std::set<int>>& known)
+{
+    auto const now = mwm::duplicateLabels(cfg);
+    for (auto const& [label, channels] : now)
+    {
+        auto const before = known.find(label);
+        if (before != known.end() && before->second == channels)
+        {
+            continue;
+        }
+        std::string list;
+        for (int const channel : channels)
+        {
+            list += (list.empty() ? "" : ",") + std::to_string(channel);
+        }
+        mwm::log::warn("channel_label_duplicate", {{"label", label}, {"channels", list}});
+    }
+    known = now;
 }
 
 void refreshLabels(mwm::Config const& cfg, mwm::ChannelBook& book)
@@ -232,6 +255,7 @@ int main(int argc, char** argv)
         {
             api.setMediamtxProcess([&mediamtx] { return mwm::ProcessState{mediamtx.running(), mediamtx.restarts()}; });
         }
+        api.setStalledThread([&media] { return gStop ? std::string{} : media.stalledThread(); });
         api.setNmosSummary([&] { return nmos.summary(); });
         mwm::HttpServer server;
         server.setHandler([&](mwm::HttpRequest const& request) { return api.handle(request); });
@@ -298,6 +322,8 @@ int main(int argc, char** argv)
                 }
             }
         });
+        std::map<std::string, std::set<int>> sameLabels;
+        std::string stalled;
         auto nextBroadcast = std::chrono::steady_clock::now();
         while (!gStop)
         {
@@ -305,6 +331,12 @@ int main(int argc, char** argv)
             if (now >= nextBroadcast)
             {
                 server.broadcast(api.eventsJson());
+                warnDuplicateLabels(store->get(), sameLabels);
+                if (auto const thread = media.stalledThread(); thread != stalled)
+                {
+                    thread.empty() ? mwm::log::warn("media_thread_moves_again", {{"thread", stalled}}) : mwm::log::error("media_thread_stalled", {{"thread", thread}});
+                    stalled = thread;
+                }
                 nextBroadcast = now + std::chrono::milliseconds(100);
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(20));

@@ -5,6 +5,7 @@
 #include "media/interlace.hpp"
 #include "media/v210.hpp"
 #include "util/jsonutil.hpp"
+#include "util/heartbeat.hpp"
 #include "util/logging.hpp"
 
 #include <mxl/flow.h>
@@ -241,6 +242,16 @@ public:
     std::uint64_t fallbackCount() const
     {
         return fallbacks_.load();
+    }
+
+    // "channel 1 video" when that thread has not moved for 10 s; empty when both do, and during the stop.
+    std::string stalledThread() const
+    {
+        if (running_.load() && (videoBeat_.stalled() || audioBeat_.stalled()))
+        {
+            return "channel " + std::to_string(index_) + (videoBeat_.stalled() ? " video" : " audio");
+        }
+        return {};
     }
 
     void start()
@@ -990,7 +1001,7 @@ private:
                 pushSlate();
             }
         };
-        while (running_.load())
+        for (; running_.load(); videoBeat_.beat())
         {
             if (drainBus())
             {
@@ -1341,7 +1352,7 @@ private:
     {
         int attempt = 0;
         auto lastLevels = std::chrono::steady_clock::now();
-        while (running_.load())
+        for (; running_.load(); audioBeat_.beat())
         {
             auto const route = book_.route(index_, LegKind::Audio);
             auto const settings = book_.settings(index_);
@@ -1555,6 +1566,8 @@ private:
     std::atomic<std::uint64_t> fallbacks_{0};
     std::string forcedEncoder_;
     std::atomic<bool> running_{false};
+    Heartbeat videoBeat_;
+    Heartbeat audioBeat_;
     std::thread videoThread_;
     std::thread audioThread_;
     mxlInstance videoInstance_ = nullptr;
@@ -1678,6 +1691,18 @@ void MediaHost::stop()
 std::string MediaHost::encoderAvailable() const
 {
     return impl_->available;
+}
+
+std::string MediaHost::stalledThread() const
+{
+    for (auto const& slot : impl_->slots)
+    {
+        if (auto name = slot->stalledThread(); !name.empty())
+        {
+            return name;
+        }
+    }
+    return {};
 }
 
 std::vector<std::uint64_t> MediaHost::fallbacks() const

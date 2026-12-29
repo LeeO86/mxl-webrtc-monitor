@@ -7,6 +7,7 @@
 
 #include <cctype>
 #include <filesystem>
+#include <set>
 #include <sstream>
 
 namespace mwm
@@ -194,6 +195,11 @@ void Api::setMediamtxVersion(std::function<std::string()> probe)
     mediamtxVersion_ = std::move(probe);
 }
 
+void Api::setStalledThread(std::function<std::string()> probe)
+{
+    stalledThread_ = std::move(probe);
+}
+
 void Api::setNmosSummary(std::function<std::string()> summary)
 {
     nmosSummary_ = std::move(summary);
@@ -245,6 +251,11 @@ std::string Api::infoJson() const
 std::string Api::channelsJson() const
 {
     auto const cfg = store_->get();
+    std::set<int> sameLabel;
+    for (auto const& [label, channels] : duplicateLabels(cfg))
+    {
+        sameLabel.insert(channels.begin(), channels.end());
+    }
     std::ostringstream out;
     out << "{\"channels\":[";
     auto const views = book_->snapshot();
@@ -265,7 +276,8 @@ std::string Api::channelsJson() const
             return text.str();
         };
         out << "{\"index\":" << view.settings.index << ",\"video_label\":" << jsonString(view.settings.video_label)
-            << ",\"audio_label\":" << jsonString(view.settings.audio_label) << ",\"video\":" << leg(view.video) << ",\"audio\":" << leg(view.audio)
+            << ",\"audio_label\":" << jsonString(view.settings.audio_label)
+            << ",\"label_duplicate\":" << (sameLabel.count(view.settings.index) != 0 ? "true" : "false") << ",\"video\":" << leg(view.video) << ",\"audio\":" << leg(view.audio)
             << ",\"format\":" << jsonString(view.format) << ",\"encoder\":" << jsonString(view.encoder) << ",\"width\":" << view.width
             << ",\"height\":" << view.height << ",\"interlace_mode\":" << (view.interlace_mode.empty() ? "null" : jsonString(view.interlace_mode))
             << ",\"field_preview\":" << (view.field_preview.empty() ? "null" : jsonString(view.field_preview))
@@ -325,6 +337,11 @@ HttpResponse Api::handle(HttpRequest const& request)
     }
     if (request.method == "GET" && request.path == "/livez")
     {
+        auto const stalled = stalledThread_ ? stalledThread_() : std::string{};
+        if (!stalled.empty())
+        {
+            return {503, "application/json", "{\"status\":\"stalled\",\"thread\":" + jsonString(stalled) + "}"};
+        }
         return {200, "application/json", "{\"status\":\"live\"}"};
     }
     if (request.method == "GET" && request.path == "/readyz")
