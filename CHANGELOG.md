@@ -1,5 +1,31 @@
 # Changelog
 
+## [Unreleased]
+
+`/livez` sees a media thread that hangs, empty settings count as not set, missing audio samples are counted, and the image has all licence texts.
+
+### Changes to know before the update
+
+- **`/livez` answers 503 when a media thread has not moved for 10 s.** The body and the log (`media_thread_stalled`) name it, for example `channel 2 video`. With a liveness probe, Kubernetes then restarts the pod. A missing input, registry, controller or preview server never causes it, nor does the start or the stop.
+- **An empty value means "not set"**, in the environment and in the configuration file. Empty numbers, yes/no values, `LOG_LEVEL`, `HOST_ID` and others ended the start with exit 78 before; now they take the default. An empty variable also no longer hides the value of the configuration file: `NMOS_LABEL=""` in the environment cleared a label from the file before, now the label of the file counts.
+- **A number with a fraction in the configuration file is refused** (exit 78, or 400 in the API), for example `"MONITOR_CHANNELS": 2.5` or `"NMOS_ENABLE": 0.5`. Before, the fraction was cut off.
+- **No more image tags `X.Y` and `X`.** Use the full version or the digest. The existing ones stay where they are.
+- **The licence label of the image is `MIT AND Apache-2.0 AND GPL-2.0-or-later`; it was `MIT`.** The image has always shipped x264 and Ubuntu's FFmpeg, which are under the GPL; only the label was wrong. The source code of the monitor stays MIT. See "Licence" in the README.
+
+Yes/no settings (`true`/`false`, `1`/`0`, `yes`/`no`, `on`/`off`) and `LOG_LEVEL` already ended the start with exit 78 for any other value; there are tests for it now.
+
+### New
+
+- Metric `mxl_webrtc_monitor_input_missing_samples_total{input}`: audio samples of the open flow that were skipped or not there in time. `input` is the channel number. The Status tab shows it.
+- Two channels with the same video or audio label give a warning in the log (`channel_label_duplicate`), in the UI and as `label_duplicate` in `/api/v1/channels`. They are still accepted.
+- `THIRD_PARTY_LICENSES.md` lists everything the image ships, and the image has the licence texts in `/usr/share/doc/`.
+- A release image is built only after all unit and integration tests of its commit have passed. The release notes name the MXL commit and the test run.
+- Test `tests/integration/liveness.py`.
+
+### Fixes
+
+- A `domain_def.json` with its id in capital letters is found.
+
 ## 1.5.0
 
 Better pictures and sound when a source has gaps, stops or comes back, and `/readyz` no longer depends on the registry or MediaMTX after the start. No setting changes are needed.

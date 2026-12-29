@@ -393,7 +393,10 @@ after the channel is un-routed.
 
 ### 6.4 Ops endpoints
 
-`/livez`, `/readyz` (ready = MXL root mounted and, with a registry set, the node registered
+`/livez` is 503 with the thread's name when a video or audio thread of a channel has not moved
+for 10 s (`src/util/heartbeat.hpp`: each thread writes the time after every turn of its loop;
+nothing counts before the end of the first turn and during the stop), else 200.
+`/readyz` (ready = MXL root mounted and, with a registry set, the node registered
 once since the start), `/statusz`, `/metrics` — on `WEB_PORT`. The body of `/readyz` also has
 `mediamtx`, `timing_trusted` (the kernel's TAI offset was 37 s at the start) and, with a
 registry, `nmos_registered` (now); they do not change the code. The registry and MediaMTX are
@@ -458,7 +461,8 @@ The receiver is mxl-multiviewer's (its SPECIFICATION §7, release 1.3.0), withou
 ## 7. Configuration
 
 Environment variables over an optional JSON file (`MONITOR_CONFIG_FILE`) over
-defaults. Unknown environment variables are ignored. Unknown keys in the JSON
+defaults. Unknown environment variables are ignored. An empty value is not set, in the
+environment and in the file; only the `CH<n>_*` keys in the file must have one. Unknown keys in the JSON
 file, and invalid values, exit 78 with a message on stderr. This process has
 no secrets; they are never logged, and `/api/v1/config/export` sets
 `secrets_included` to false. App-written state (`is05.json`, and `mediamtx.yml`
@@ -504,7 +508,7 @@ that the environment owns. It returns 409 when `MONITOR_CONFIG_FILE` is unset.
 | `NMOS_PORT` | 3242 | Node API. The Node WebSocket is `NMOS_PORT+1` |
 | `NMOS_SEED` | `HOST_ID-monitor` | UUIDv5 seed for the node, device and receivers |
 | `WEB_PORT` | 8100 | UI, REST, health, metrics |
-| `LOG_LEVEL` | `info` | JSON logs |
+| `LOG_LEVEL` | `info` | `error`, `warn`, `info` or `debug`; JSON logs |
 | `MONITOR_SIMD` | `auto` | preview conversion code: `auto` (AVX2 when the CPU has it), `avx2` or `scalar`; environment only, read at start |
 | `TSL_ENABLE` | false | TSL UMD 5.0 tally receiver (§6.5) |
 | `TSL_UDP_PORT` / `TSL_TCP_PORT` | 8912 / 8913 | tally over UDP and TCP |
@@ -549,6 +553,7 @@ is not part of v1.
 | `grains_dropped_total` | counter | channel, reason (queue_full, too_late) |
 | `resyncs_total` | counter | channel (about one per grain while a channel stays too late) |
 | `missing_grains_total` | counter | channel (video grains without a picture: skipped by the writer, invalid or not read in time) |
+| `input_missing_samples_total` | counter | input (the channel): audio samples of the open flow that were skipped or not there in time; counted when the reader goes on after them |
 | `flow_reopens_total` | counter | channel, kind (video/audio): the flow was made again under its id |
 | `read_lag_grains` | gauge | channel (grains: an interlaced flow's fields) |
 | `encode_fps` | gauge | channel |
@@ -582,9 +587,9 @@ scraped separately.
   node from the model so the registry receives DELETE, logs that it owns no
   output domain when `MXL_CLEANUP_ON_EXIT=true`, and exits 143.
 - CI: build, unit and integration tests, GHCR image
-  `ghcr.io/leeo86/mxl-webrtc-monitor`. A `vX.Y.Z` tag publishes `X.Y.Z`, `X.Y`
-  and `X`. `main` publishes `git-<sha7>` and `nightly-dev`. Image tags are not
-  moved except those floating tags. The runtime user is uid 1000. OCI labels
+  `ghcr.io/leeo86/mxl-webrtc-monitor`. A `vX.Y.Z` tag runs all tests of
+  `ci.yaml` and then publishes `X.Y.Z` only. `main` publishes `git-<sha7>` and `nightly-dev`.
+  Only `nightly-dev` moves. The runtime user is uid 1000. OCI labels
   include `org.opencontainers.image.source`, `.revision`, `.licenses` and
   `io.dmf.mxl.revision` (the pinned MXL commit).
 - **Docker Compose** (`docker/`):
@@ -632,6 +637,9 @@ scraped separately.
   case decodes the channel's stream and reads its meters, and expects the new picture and
   level within 3 s, no old picture or level after 2 s without a source, and no black
   picture while every second grain is invalid.
+- Liveness and settings (`tests/integration/liveness.py`): a video thread held by a FIFO in place
+  of its `flow_def.json` gives 503 after 10 s and 200 when it moves again; no inputs, registry or
+  answering preview server give 200; wrong yes/no values and log levels exit 78.
 - Hardware check (documented, not in CI): NVENC on A4000 and L4, 4 and 16 channels,
   browser playback via WebRTC from an operator desk, HLS fallback with UDP blocked.
 

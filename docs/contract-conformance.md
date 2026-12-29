@@ -2,7 +2,7 @@
 
 How mxl-webrtc-monitor meets the contract for MXL media functions. Status: met, gap, or not applicable. § means `SPECIFICATION.md`. "Tested with the image" means by hand with the container image, not in CI.
 
-122 met, 16 gaps, 51 not applicable.
+125 met, 13 gaps, 51 not applicable.
 
 | Id | Status | Evidence |
 | --- | --- | --- |
@@ -13,14 +13,14 @@ How mxl-webrtc-monitor meets the contract for MXL media functions. Status: met, 
 | CFG-1 | met | `src/config/config.cpp`; one optional JSON file (`MONITOR_CONFIG_FILE`). |
 | CFG-2 | met | `tests/unit/test_config.cpp` "config defaults and precedence". |
 | CFG-3 | met | `tests/unit/test_platform.cpp` "unknown environment variables are ignored". |
-| CFG-4 | met | Exit 78 with the name of the setting; tested with the image for seven settings. |
+| CFG-4 | met | Exit 78 with the name of the setting: `tests/integration/liveness.py`, `tests/unit/test_config.cpp` "yes/no settings and the log level take their words only, and say which setting is wrong". |
 | CFG-5 | met | README "Settings". |
 | CFG-6 | met | README "Settings"; the names of 1.2.0 stay as aliases. |
 | CFG-7 | met | There are no secrets. |
 | CFG-8 | met | Nothing is fetched at start. No proxy settings are used. |
 | CFG-9 | met | `is05.json` holds only the connections; the environment wins over `MONITOR_CONFIG_FILE`. |
 | MXL-1 | met | `src/domain/scan.cpp`; `tests/unit/test_domain.cpp`. Two directories with one domain id: `tests/integration/reopen.py` "origin_dead", "mirror_dead", "back_home", "both_dead". |
-| MXL-2 | not applicable | It writes no flows and has no output domain. |
+| MXL-2 | not applicable | It writes no flows and has no output domain, so there is no foreign domain to refuse. |
 | MXL-3 | not applicable | No output domain. |
 | MXL-4 | met | It only reads; tested with a read-only MXL root. |
 | MXL-5 | not applicable | No output domain. |
@@ -31,7 +31,7 @@ How mxl-webrtc-monitor meets the contract for MXL media functions. Status: met, 
 | MXL-10 | not applicable | It writes no flows. |
 | MXL-11 | not applicable | It writes no flows. |
 | MXL-12 | met | `tests/integration/reopen.py`: the new picture and sound within 3 s. A flow that comes back in another format is a new stream: published after 2.2 s, in an RTSP player after about 5 s (a browser was not measured). |
-| MXL-13 | gap | Missing, late and dropped video grains are counted. Missing audio samples are heard as silence and are not counted. |
+| MXL-13 | met | Video: missing, late and dropped grains. Audio: `input_missing_samples_total`; `tests/unit/test_audio.cpp` "missing audio samples", `tests/integration/reopen.py` (`paused_shortly`). |
 | MXL-14 | met | `READ_OFFSET_GRAINS`. |
 | MXL-15 | met | Commit in `docker/Dockerfile` and `.github/workflows/ci.yaml`. |
 | MXL-16 | not applicable | A rule for the whole installation; the commit is in the label `io.dmf.mxl.revision`. |
@@ -67,7 +67,7 @@ How mxl-webrtc-monitor meets the contract for MXL media functions. Status: met, 
 | NMOS-23 | met | State `waiting`, then `running` when the flow appears; `tests/integration/monitor.sh`. |
 | NMOS-24 | met | `is05.json`; tested with a killed and restarted container. |
 | NMOS-25 | met | It only reads other nodes (labels from the Query API). |
-| NMOS-26 | met | A wrong id is refused (`tests/unit/test_is05.cpp`); `/active` is what the readers use. |
+| NMOS-26 | met | There are no senders, so there is no `master_enable` that stops a flow. Receivers: a wrong id is refused and changes neither `/staged` nor `/active`, single and bulk; `null` is accepted; `/active` is what the readers use. `tests/integration/nmos_state.py`. |
 | NMOS-27 | met | The API answers as soon as the process listens. |
 | NET-1 | met | README "Ports", also the ports of MediaMTX; the NMOS WebSocket port is `NMOS_PORT` + 1. |
 | NET-2 | met | Two instances in one network namespace, tested with the image. |
@@ -77,7 +77,7 @@ How mxl-webrtc-monitor meets the contract for MXL media functions. Status: met, 
 | NET-6 | met | MediaMTX: RTSP, API and metrics on `127.0.0.1` (`src/ops/mediamtx.cpp`). |
 | NET-7 | gap | Works behind an HTTPS proxy with `PREVIEW_WHEP_URL` and `PREVIEW_HLS_URL` set; without them the page uses the ports of the built-in MediaMTX. SHOULD: absolute paths, so no sub-path. |
 | NET-8 | not applicable | No large uploads. |
-| HLT-1 | met | Only the process counts. |
+| HLT-1 | met | 503 only when a media thread has not moved for 10 s; `tests/integration/liveness.py` (a thread that hangs; no inputs, no registry, a preview server that does not answer). |
 | HLT-2 | met | `tests/integration/nmos_state.py`, `tests/unit/test_preview.cpp` "readyz". "Registered" means that the Query API has returned the node; after an unclean end this can still be the record of the old process. |
 | HLT-3 | met | Inputs and previews are not part of it. |
 | HLT-4 | gap | The NMOS port has no connection limit: about 1000 idle connections use up an open file limit of 1024, and `/livez` stops answering until they close. The web port is limited: `tests/integration/ui_slow_client.sh` (a stalled UI client, 1100 idle connections); a silent registry in `nmos_state.py`. Not measured under full GPU load. |
@@ -119,7 +119,7 @@ How mxl-webrtc-monitor meets the contract for MXL media functions. Status: met, 
 | OBS-5 | met | `mxl_webrtc_monitor_info{version}`. |
 | OBS-6 | met | `mxl_webrtc_monitor_timing_trusted`. |
 | OBS-7 | not applicable | No real-time scheduling. |
-| OBS-8 | gap | Video: missing and dropped grains per channel and reason, resyncs, reopened flows. Audio gaps are not counted (MXL-13). |
+| OBS-8 | met | Per channel: missing and dropped grains with the reason, missing audio samples, resyncs, reopened flows. |
 | OBS-9 | met | `/metrics` is made from counters in memory, on a web thread. |
 | OBS-10 | met | JSON lines with a level; MediaMTX writes its own lines to the same place. SHOULD: no general rate limit for repeated errors. |
 | OBS-11 | met | `src/ops/metrics.cpp`. |
@@ -175,14 +175,14 @@ How mxl-webrtc-monitor meets the contract for MXL media functions. Status: met, 
 | CLS-4 | not applicable | Not a gateway. |
 | CLS-5 | not applicable | Not a gateway. |
 | CLS-6 | not applicable | Not a replication agent. |
-| REL-1 | met | A version tag that exists is never pushed again (`.github/workflows/container.yaml`). |
+| REL-1 | met | A version tag that exists is never pushed again, and only the full version is a tag (`.github/workflows/container.yaml`). |
 | REL-2 | met | `CHANGELOG.md`. |
 | REL-3 | met | `.github/workflows/container.yaml`, `docker/Dockerfile`. |
-| REL-4 | met | The image build runs the unit tests; the integration tests run on every pull request and on `main`. |
+| REL-4 | met | For a tag, all unit and integration tests of `ci.yaml` run before the image is built (`.github/workflows/container.yaml`). It runs for the first time with the next release. |
 | REL-5 | met | `tests/integration/monitor.sh`, `nmos_state.py`. There is no own domain. |
-| REL-6 | gap | README, changelog, licence and example are there. Of the bundled software only the licence of MediaMTX is named. |
+| REL-6 | met | README, `CHANGELOG.md`, `LICENSE`, `THIRD_PARTY_LICENSES.md` (the texts are in the image, `docker/licenses.sh`), `deploy/`. The Go modules in MediaMTX are not listed one by one. |
 | REL-7 | met | Examples use neutral names. The history of the repository is not rewritten. |
-| REL-8 | gap | The release has tag, image digest and notes. Commit, MXL commit, rollback and hardware tests are not listed for every release. |
+| REL-8 | gap | The release has tag, image digest, MXL commit, notes and the test run. Rollback and hardware tests are not listed for every release. |
 | REL-9 | met | In `CHANGELOG.md`. |
 | PLT-1 | not applicable | For the platform. |
 | PLT-2 | not applicable | For the platform. |
