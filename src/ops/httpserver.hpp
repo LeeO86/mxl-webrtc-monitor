@@ -1,6 +1,8 @@
 #pragma once
 
 #include <atomic>
+#include <condition_variable>
+#include <cstddef>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -41,6 +43,7 @@ public:
 
     void setHandler(HttpHandler handler);
     bool start(int port);
+    // Returns when the last connection has ended: no handler runs any more.
     void stop();
     int port() const;
     void broadcast(std::string const& text);
@@ -59,6 +62,8 @@ private:
     std::thread thread_;
     std::mutex requestsMu_;
     std::deque<int> requests_; // connections that wait for a request or are being answered, oldest first
+    std::size_t connections_ = 0; // all open ones, with the WebSockets
+    std::condition_variable connectionEnded_;
     std::mutex clientsMu_;
     std::vector<std::shared_ptr<WsClient>> clients_;
 };

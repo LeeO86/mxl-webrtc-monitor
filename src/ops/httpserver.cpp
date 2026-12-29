@@ -252,12 +252,22 @@ void HttpServer::stop()
         thread_.join();
     }
     // Wakes the clients' threads; each closes its own socket.
-    std::lock_guard const lock{clientsMu_};
-    for (auto const& client : clients_)
     {
-        ::shutdown(client->fd, SHUT_RDWR);
+        std::lock_guard const lock{clientsMu_};
+        for (auto const& client : clients_)
+        {
+            ::shutdown(client->fd, SHUT_RDWR);
+        }
+        clients_.clear();
     }
-    clients_.clear();
+    // They and the requests use this object and what the handler refers to, which the caller destroys
+    // next. A reply on its way still goes out; a request that is not complete ends here.
+    std::unique_lock lock{requestsMu_};
+    for (int const fd : requests_)
+    {
+        ::shutdown(fd, SHUT_RD);
+    }
+    connectionEnded_.wait(lock, [this] { return connections_ == 0; });
 }
 
 void HttpServer::broadcast(std::string const& text)
@@ -381,7 +391,17 @@ void HttpServer::acceptLoop()
                 requests_.pop_front();
             }
         }
-        std::thread(&HttpServer::handleConnection, this, fd).detach();
+        {
+            std::lock_guard const lock{requestsMu_};
+            ++connections_;
+        }
+        std::thread([this, fd] {
+            handleConnection(fd);
+            // The last use of this object: stop() goes on once the lock is free.
+            std::lock_guard const lock{requestsMu_};
+            --connections_;
+            connectionEnded_.notify_all();
+        }).detach();
     }
 }
 

@@ -5,16 +5,19 @@
 #include "config/store.hpp"
 #include "nmos/connections.hpp"
 #include "ops/api.hpp"
+#include "ops/httpserver.hpp"
 #include "ops/mediamtx.hpp"
 #include "ops/metrics.hpp"
 #include "util/httpclient.hpp"
 #include "util/jsonutil.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <thread>
 
 TEST_CASE("mediamtx version comes from its info api")
 {
@@ -216,6 +219,31 @@ TEST_CASE("config export and import")
     auto const exportedResponse = api.handle(get);
     CHECK(exportedResponse.status == 200);
     CHECK(exportedResponse.body.find("\"secrets_included\":false") != std::string::npos);
+}
+
+TEST_CASE("the web server stops only when no request is handled any more")
+{
+    // The handler uses what main destroys after stop().
+    mwm::HttpServer server;
+    std::atomic<bool> begun{false};
+    std::atomic<bool> done{false};
+    server.setHandler([&](mwm::HttpRequest const&) {
+        begun = true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        done = true;
+        return mwm::HttpResponse{};
+    });
+    REQUIRE(server.start(0));
+    int status = 0;
+    std::thread client([&] { status = mwm::httpGet("http://127.0.0.1:" + std::to_string(server.port()) + "/", 2000).status; });
+    while (!begun)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    server.stop();
+    CHECK(done);
+    client.join();
+    CHECK(status == 200); // the reply still went out
 }
 
 TEST_CASE("is05 connection state survives a restart")
