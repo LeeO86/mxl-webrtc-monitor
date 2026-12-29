@@ -2,7 +2,7 @@
 
 How mxl-webrtc-monitor meets the contract for MXL media functions. Status: met, gap, or not applicable. § means `SPECIFICATION.md`. "Tested with the image" means by hand with the container image, not in CI.
 
-125 met, 13 gaps, 51 not applicable.
+127 met, 11 gaps, 51 not applicable.
 
 | Id | Status | Evidence |
 | --- | --- | --- |
@@ -95,14 +95,14 @@ How mxl-webrtc-monitor meets the contract for MXL media functions. Status: met, 
 | STA-4 | met | Both are read before the node starts. |
 | STA-5 | met | `src/util/atomicfile.cpp`. No database. |
 | STA-6 | met | The connections hold only ids. A settings file can hold addresses; the environment wins over it. |
-| STA-7 | gap | Files of older versions are read. An `is05.json` that cannot be read is ignored with a log line, and the next connection replaces it. |
+| STA-7 | met | Files of older versions are read. An `is05.json` that cannot be read is kept as `is05.json.invalid` with a log line. |
 | STA-8 | not applicable | There is no library. |
 | STA-9 | not applicable | There is no library. |
 | STA-10 | not applicable | There is no library. |
 | STA-11 | met | `tests/unit/test_platform.cpp` "a state file that cannot be written keeps the old file and the old settings". Not tested with a full volume. |
 | STA-12 | not applicable | There is no playback. |
 | STA-13 | not applicable | There are no secrets. |
-| EXP-1 | gap | `GET /api/v1/config/export` has the settings and channels, not the IS-05 connections (`is05.json`). |
+| EXP-1 | met | `GET /api/v1/config/export` has the settings, the channels and the `connections`; an import sets the connections only with `?connections=1`. `tests/unit/test_platform.cpp` "connections in the export and the import", `tests/integration/nmos_state.py`. |
 | EXP-2 | met | `POST /api/v1/config/import`; `tests/unit/test_platform.cpp` "config export and import". |
 | EXP-3 | met | README "HTTP API". |
 | EXP-4 | not applicable | There are no secrets. |

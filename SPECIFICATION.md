@@ -156,7 +156,7 @@ Repository layout mirrors the siblings (`.github/workflows`, `cmake`, `deploy`,
   state.
 - The active connection is stored in `STATE_DIR/is05.json` and restored on the
   next start, with the IS-04 receiver `subscription` that its activation sets (1.4.1).
-  A missing or corrupt file is ignored.
+  A missing file is ignored, one that cannot be read is kept as `is05.json.invalid`.
 - The IS-04 receiver `subscription` (`sender_id`, `active`) is updated on every
   activation, so the fabrics agent and the crosspoint see it.
 - Video and audio receivers of a channel are independent: audio may come from a
@@ -367,8 +367,8 @@ self-contained. The same settings exist in every repo with browser previews.
 | GET | `/api/v1/events` | WebSocket: status and meters |
 | GET/PUT | `/api/v1/config` | configuration (as siblings) |
 | GET | `/api/v1/config.env` | `KEY=value` export |
-| GET | `/api/v1/config/export` | one JSON document of settings and channel keys |
-| POST | `/api/v1/config/import` | restore that document into `MONITOR_CONFIG_FILE` |
+| GET | `/api/v1/config/export` | one JSON document of settings, channel keys and `connections` (the layout of `is05.json`) |
+| POST | `/api/v1/config/import` | restore that document into `MONITOR_CONFIG_FILE`; `?connections=1` also sets its connections, through the own node's IS-05 bulk endpoint |
 | GET | `/api/v1/nmos` | node id, registry and receiver state |
 | GET | `/widgets` | the operator-screen widgets (§6.6) |
 | GET | `/widget/channel?ch=<n>` | one channel as a widget page (§6.6) |
