@@ -57,6 +57,15 @@ void applyLeg(ChannelBook& book, int index, LegKind kind, picojson::value const&
     }
     book.setRoute(index, kind, enable, fieldOrEmpty(value, "mxl_domain_id"), fieldOrEmpty(value, "mxl_flow_id"), fieldOrEmpty(value, "sender_id"));
 }
+
+// The next connection writes is05.json anew: what could not be read stays beside it.
+void ignoreFile(std::filesystem::path const& path, std::string const& error)
+{
+    auto const kept = path.string() + ".invalid";
+    std::error_code ec;
+    std::filesystem::rename(path, kept, ec);
+    log::warn("is05_state_ignored", {{"path", path.string()}, {"error", error}, {"kept_as", ec ? "" : kept}});
+}
 } // namespace
 
 void loadConnections(Config const& cfg, ChannelBook& book)
@@ -73,14 +82,14 @@ void loadConnections(Config const& cfg, ChannelBook& book)
     auto const root = json::parse(buffer.str(), &err);
     if (!err.empty() || !root.is<picojson::object>())
     {
-        log::warn("is05_state_ignored", {{"path", path.string()}, {"error", err.empty() ? "not a JSON object" : err}});
+        ignoreFile(path, err.empty() ? "not a JSON object" : err);
         return;
     }
     auto const& obj = root.get<picojson::object>();
     auto const channels = obj.find("channels");
     if (channels == obj.end() || !channels->second.is<picojson::array>())
     {
-        log::warn("is05_state_ignored", {{"path", path.string()}, {"error", "channels array missing"}});
+        ignoreFile(path, "channels array missing");
         return;
     }
     for (auto const& item : channels->second.get<picojson::array>())

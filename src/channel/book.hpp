@@ -95,7 +95,8 @@ public:
     void countReopen(int channel, LegKind kind); // the flow was made again under its id
     void setMissingSamples(int channel, std::uint64_t samples);
     void setLevels(int channel, std::vector<double> peak, std::vector<double> rms);
-    void setSourceLabel(int channel, std::string const& label);
+    // The label of the video's sender; dropped when the channel has another sender by now.
+    void setSourceLabel(int channel, std::string const& senderId, std::string const& label);
     void setViewers(int channel, int webrtc, int hls);
     void setMediamtxPath(int channel, bool ready, std::vector<std::string> tracks);
     void setTally(int channel, int lh, int rh, int text, std::string const& label);

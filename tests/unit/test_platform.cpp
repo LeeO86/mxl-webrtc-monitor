@@ -324,3 +324,8 @@ TEST_CASE("livez names a stalled media thread; channels show a label used twice"
     CHECK(metrics.find("# TYPE mxl_webrtc_monitor_input_missing_samples_total counter\n") != std::string::npos);
     CHECK(metrics.find("mxl_webrtc_monitor_input_missing_samples_total{input=\"2\"} 480\n") != std::string::npos);
 }
+    CHECK(std::filesystem::exists(cfg.state_dir + "/is05.json.invalid")); // kept for whoever has to look
+
+    // The label of a sender that the channel no longer has is not shown.
+    book.setSourceLabel(1, "sender-0", "Camera 0");
+    CHECK(book.snapshot().at(0).source_label.empty());

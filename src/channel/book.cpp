@@ -269,10 +269,10 @@ void ChannelBook::setLevels(int channel, std::vector<double> peak, std::vector<d
     }
 }
 
-void ChannelBook::setSourceLabel(int channel, std::string const& label)
+void ChannelBook::setSourceLabel(int channel, std::string const& senderId, std::string const& label)
 {
     std::lock_guard const lock{mu_};
-    if (auto* view = find(channel))
+    if (auto* view = find(channel); view != nullptr && view->video.sender_id == senderId)
     {
         view->source_label = label;
     }

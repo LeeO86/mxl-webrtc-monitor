@@ -148,7 +148,7 @@ void refreshLabels(mwm::Config const& cfg, mwm::ChannelBook& book)
         auto const label = mwm::json::fieldString(root, "label");
         if (!label.empty())
         {
-            book.setSourceLabel(view.settings.index, label);
+            book.setSourceLabel(view.settings.index, view.video.sender_id, label);
         }
     }
 }
@@ -175,6 +175,10 @@ int main(int argc, char** argv)
             cfg.config_file = fileIt->second;
         }
         mwm::log::setLevel(cfg.log_level);
+        // Before anything starts: a container's first process ignores a signal it has no handler for.
+        std::signal(SIGINT, onSignal);
+        std::signal(SIGTERM, onSignal);
+        std::signal(SIGALRM, onAlarm);
         // MONITOR_SIMD picks the preview conversion's code (auto, avx2 or scalar).
         auto const simd = mwm::applySimdEnvironment();
         if (!simd.warning.empty())
@@ -296,9 +300,6 @@ int main(int argc, char** argv)
             server.stop();
             return 75;
         }
-        std::signal(SIGINT, onSignal);
-        std::signal(SIGTERM, onSignal);
-        std::signal(SIGALRM, onAlarm);
         // The registry and MediaMTX are asked on a thread of their own: one that does not answer must not
         // hold up the updates of the web UI or the stop.
         std::thread poll([&] {
