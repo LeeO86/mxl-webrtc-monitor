@@ -130,7 +130,7 @@ const num = (v, digits = 0) => (Number.isFinite(v) ? v.toFixed(digits) : "–");
           <th class="num">Grains read</th>
           <th class="num" title="encoder queue full / too late">Dropped</th>
           <th class="num">Resyncs</th>
-          <th class="num" title="audio samples skipped or not there in time">Audio missing</th>
+          <th class="num" title="audio samples skipped or not there in time">Audio<br />missing</th>
           <th class="num" title="grains behind the flow's head">Lag</th>
           <th class="num" title="NVENC to x264">Fallbacks</th>
           <th class="num">Viewers</th>
