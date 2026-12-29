@@ -17,6 +17,7 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <sstream>
 #include <thread>
 
 TEST_CASE("mediamtx version comes from its info api")
@@ -221,6 +222,80 @@ TEST_CASE("config export and import")
     CHECK(exportedResponse.body.find("\"secrets_included\":false") != std::string::npos);
 }
 
+TEST_CASE("connections in the export and the import")
+{
+    auto const path = std::string("/tmp/mwm-connections-import.json");
+    std::filesystem::remove(path);
+    auto const domain = std::string("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+    auto const flow = std::string("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");
+    auto const cfg = mwm::parseConfig({{"HOST_ID", "host"}, {"MONITOR_PUBLIC_IP", "10.1.2.3"}, {"MONITOR_CONFIG_FILE", path}, {"MONITOR_CHANNELS", "2"}});
+    auto book = std::make_shared<mwm::ChannelBook>(cfg);
+    auto store = std::make_shared<mwm::ConfigStore>(cfg, std::map<std::string, mwm::ValueOrigin>{}, std::map<std::string, std::string>{});
+    mwm::Api api(store, book);
+    std::vector<std::string> set;
+    std::string refused;
+    api.setConnect([&](std::vector<mwm::ChannelRoute> const& routes) {
+        for (auto const& [channel, kind, route] : routes)
+        {
+            set.push_back(std::to_string(channel) + (kind == mwm::LegKind::Video ? " video " : " audio ") + (route.master_enable ? "on " : "off ") + route.flow_id);
+            book->setRoute(channel, kind, route.master_enable, route.domain_id, route.flow_id, route.sender_id);
+        }
+        return refused;
+    });
+    auto const call = [&](std::string const& method, std::string const& what, std::string const& query, std::string const& body) {
+        mwm::HttpRequest request;
+        request.method = method;
+        request.path = "/api/v1/config" + what;
+        request.query = query;
+        request.body = body;
+        return api.handle(request);
+    };
+    book->setRoute(1, mwm::LegKind::Video, true, domain, flow, "");
+    auto const exported = call("GET", "/export", "", "").body;
+    CHECK(exported.find("\"connections\":{\"channels\":[{\"audio\":{\"master_enable\":false,") != std::string::npos);
+    CHECK(exported.find("\"mxl_flow_id\":\"" + flow + "\"") != std::string::npos);
+    CHECK(call("GET", "", "", "").body.find("\"connections\"") == std::string::npos);
+
+    // Without the parameter (or with one that only looks like it) the connections stay.
+    book->setRoute(1, mwm::LegKind::Video, false, "", "", "");
+    CHECK(call("POST", "/import", "", exported).status == 200);
+    CHECK(call("POST", "/import", "connections=10", exported).status == 200);
+    CHECK(set.empty());
+
+    // With it: only what differs. A receiver that is not in the document is disconnected.
+    book->setRoute(2, mwm::LegKind::Audio, true, domain, flow, "");
+    CHECK(call("POST", "/import", "connections=1", exported).status == 200);
+    CHECK(set == std::vector<std::string>{"1 video on " + flow, "2 audio off "});
+    set.clear();
+    CHECK(call("POST", "/import", "connections=true", exported).status == 200);
+    CHECK(set.empty());
+    CHECK(call("POST", "/import", "connections=1", R"({"version":1,"settings":{},"connections":{"channels":[]}})").status == 200);
+    CHECK(set == std::vector<std::string>{"1 video off " + flow});
+    std::ifstream file(path);
+    std::stringstream saved;
+    saved << file.rdbuf();
+    CHECK(saved.str().find("\"connections\"") == std::string::npos);
+
+    // Wrong connections: 400, and neither they nor the settings are taken.
+    set.clear();
+    for (std::string const wrong : {R"("x":1)", R"("connections":5)", R"("connections":{})", R"("connections":{"channels":[5]})",
+             R"("connections":{"channels":[{"index":1.5}]})", R"("connections":{"channels":[{"index":1},{"index":1}]})",
+             R"("connections":{"channels":[{"index":1,"video":{}}]})", R"("connections":{"channels":[{"index":1,"video":{"master_enable":"yes"}}]})",
+             R"("connections":{"channels":[{"index":1,"video":{"master_enable":true,"mxl_flow_id":"flow"}}]})",
+             R"("connections":{"channels":[{"index":1,"audio":{"master_enable":true,"sender_id":5}}]})"})
+    {
+        CAPTURE(wrong);
+        CHECK(call("POST", "/import", "connections=1", R"({"version":1,"settings":{"CH1_VIDEO_LABEL":"New"},)" + wrong + "}").status == 400);
+    }
+    CHECK(set.empty());
+    CHECK(store->get().channels[0].video_label != "New");
+
+    refused = "channel 1 video";
+    auto const partly = call("POST", "/import", "connections=1", exported);
+    CHECK(partly.status == 500);
+    CHECK(partly.body.find("channel 1 video") != std::string::npos);
+}
+
 TEST_CASE("the web server stops only when no request is handled any more")
 {
     // The handler uses what main destroys after stop().
@@ -272,9 +347,14 @@ TEST_CASE("is05 connection state survives a restart")
     mwm::ChannelBook ignored(cfg);
     mwm::loadConnections(cfg, ignored);
     CHECK(ignored.route(1, mwm::LegKind::Video).master_enable == false);
+    CHECK(std::filesystem::exists(cfg.state_dir + "/is05.json.invalid")); // kept for whoever has to look
+
+    // The label of a sender that the channel no longer has is not shown.
+    book.setSourceLabel(1, "sender-0", "Camera 0");
+    CHECK(book.snapshot().at(0).source_label.empty());
 
     // Switched off without a sender: the one before is forgotten, and so is its label.
-    book.setSourceLabel(1, "Camera 1");
+    book.setSourceLabel(1, book.route(1, mwm::LegKind::Video).sender_id, "Camera 1");
     book.setRoute(1, mwm::LegKind::Video, false, "", "", "");
     CHECK(book.route(1, mwm::LegKind::Video).sender_id.empty());
     CHECK(book.snapshot().at(0).source_label.empty());
@@ -324,8 +404,3 @@ TEST_CASE("livez names a stalled media thread; channels show a label used twice"
     CHECK(metrics.find("# TYPE mxl_webrtc_monitor_input_missing_samples_total counter\n") != std::string::npos);
     CHECK(metrics.find("mxl_webrtc_monitor_input_missing_samples_total{input=\"2\"} 480\n") != std::string::npos);
 }
-    CHECK(std::filesystem::exists(cfg.state_dir + "/is05.json.invalid")); // kept for whoever has to look
-
-    // The label of a sender that the channel no longer has is not shown.
-    book.setSourceLabel(1, "sender-0", "Camera 0");
-    CHECK(book.snapshot().at(0).source_label.empty());

@@ -200,6 +200,11 @@ void Api::setStalledThread(std::function<std::string()> probe)
     stalledThread_ = std::move(probe);
 }
 
+void Api::setConnect(std::function<std::string(std::vector<ChannelRoute> const&)> connect)
+{
+    connect_ = std::move(connect);
+}
+
 void Api::setNmosSummary(std::function<std::string()> summary)
 {
     nmosSummary_ = std::move(summary);
@@ -438,7 +443,11 @@ HttpResponse Api::handle(HttpRequest const& request)
     }
     if (request.method == "GET" && request.path == "/api/v1/config/export")
     {
-        return {200, "application/json", exportConfigDocument(cfg)};
+        // Only here: the configuration file and the KEY=value list do not have the connections.
+        std::string err;
+        auto document = json::parse(exportConfigDocument(cfg), &err);
+        document.get<picojson::object>()["connections"] = connectionsJson(*book_);
+        return {200, "application/json", document.serialize()};
     }
     if (request.method == "POST" && request.path == "/api/v1/config/import")
     {
@@ -446,8 +455,13 @@ HttpResponse Api::handle(HttpRequest const& request)
         {
             return {409, "application/json", "{\"error\":\"MONITOR_CONFIG_FILE is not set\"}"};
         }
+        // ?connections=1 or =true, as a whole parameter.
+        auto const query = "&" + request.query + "&";
+        bool const connections = query.find("&connections=1&") != std::string::npos || query.find("&connections=true&") != std::string::npos;
+        std::string failed;
         try
         {
+            auto const routes = connections ? readConnections(request.body) : std::vector<ChannelRoute>{};
             auto const settings = settingsFromImport(request.body);
             auto const updated = store_->importDocument(settings);
             book_->reset(updated);
@@ -455,10 +469,18 @@ HttpResponse Api::handle(HttpRequest const& request)
             {
                 book_->setSettings(channel.index, channel);
             }
+            if (connections && connect_)
+            {
+                failed = connect_(routeChanges(*book_, routes));
+            }
         }
         catch (ConfigError const& ex)
         {
             return {400, "application/json", std::string("{\"error\":") + jsonString(ex.what()) + "}"};
+        }
+        if (!failed.empty())
+        {
+            return {500, "application/json", std::string("{\"error\":") + jsonString("the settings are imported, but these receivers did not take their connection: " + failed) + "}"};
         }
         return {200, "application/json", configToJson(store_->get(), store_->origins(), store_->restartRequired())};
     }

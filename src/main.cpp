@@ -260,6 +260,7 @@ int main(int argc, char** argv)
             api.setMediamtxProcess([&mediamtx] { return mwm::ProcessState{mediamtx.running(), mediamtx.restarts()}; });
         }
         api.setStalledThread([&media] { return gStop ? std::string{} : media.stalledThread(); });
+        api.setConnect([&nmos](std::vector<mwm::ChannelRoute> const& routes) { return nmos.connect(routes); });
         api.setNmosSummary([&] { return nmos.summary(); });
         mwm::HttpServer server;
         server.setHandler([&](mwm::HttpRequest const& request) { return api.handle(request); });

@@ -122,6 +122,13 @@ async function copy(text, what) {
 function onFile(ev) {
   ev.target.files?.[0]?.text().then((t) => (importDraft.text = t));
 }
+const importHasConnections = computed(() => {
+  try {
+    return !!JSON.parse(importDraft.text).connections;
+  } catch {
+    return false;
+  }
+});
 async function doImport() {
   try {
     JSON.parse(importDraft.text);
@@ -130,12 +137,15 @@ async function doImport() {
     return;
   }
   try {
-    await importConfig(importDraft.text);
+    const connections = importHasConnections.value && importDraft.connections;
+    await importConfig(importDraft.text, connections);
     importMsg.value = {
       kind: "ok",
-      text: "Imported into the configuration file. Channel settings apply now; other settings after a restart. Keys set by the environment were skipped.",
+      text: "Imported into the configuration file. Channel settings apply now; other settings after a restart. Keys set by the environment were skipped." +
+        (connections ? " The NMOS connections are set." : ""),
     };
     importDraft.text = "";
+    importDraft.connections = false;
     loadExport();
   } catch (e) {
     importMsg.value = { kind: "err", text: e.message };
@@ -213,7 +223,7 @@ const seed = computed(() => live.config?.values?.NMOS_SEED || "monitor");
   <div class="grid two">
     <div class="panel">
       <h3>Export</h3>
-      <p class="note">One JSON document with every setting, including the channel keys. The monitor has no secrets.</p>
+      <p class="note">One JSON document with every setting, including the channel keys, and the NMOS connections. The monitor has no secrets.</p>
       <div class="actions" style="margin-top: 0">
         <span class="msg ok" style="margin: 0">{{ exportMsg }}</span>
         <span class="spacer"></span>
@@ -228,7 +238,7 @@ const seed = computed(() => live.config?.values?.NMOS_SEED || "monitor");
     </div>
     <div class="panel">
       <h3>Import</h3>
-      <p class="note">An exported document. It replaces the configuration file; keys set by the environment are skipped.</p>
+      <p class="note">An exported document. It replaces the configuration file; keys set by the environment are skipped. The NMOS connections stay as they are.</p>
       <input type="file" accept="application/json,.json" aria-label="Open an exported JSON file" :disabled="!hasConfigFile" @change="onFile" />
       <textarea
         v-model="importDraft.text"
@@ -237,6 +247,10 @@ const seed = computed(() => live.config?.values?.NMOS_SEED || "monitor");
         style="margin-top: 0.5rem"
         :disabled="!hasConfigFile"
       ></textarea>
+      <label v-if="importHasConnections" class="check">
+        <input v-model="importDraft.connections" type="checkbox" />
+        Also set the NMOS connections of the document. Receivers that are not in it are disconnected.
+      </label>
       <div class="actions">
         <span class="msg" :class="importMsg.kind" style="margin: 0">{{ importMsg.text }}</span>
         <span class="spacer"></span>

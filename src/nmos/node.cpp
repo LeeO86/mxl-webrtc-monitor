@@ -133,6 +133,59 @@ std::string NmosNode::summary() const
     return out;
 }
 
+std::string NmosNode::connect(std::vector<ChannelRoute> const& routes)
+{
+    auto const text = [](std::string const& id) { return id.empty() ? picojson::value() : picojson::value(id); };
+    picojson::array patches;
+    std::map<std::string, std::string> open; // receiver id -> its name
+    for (auto const& [channel, kind, route] : routes)
+    {
+        if (!impl_->running.load() || channel > impl_->cfg.monitor_channels)
+        {
+            impl_->book.setRoute(channel, kind, route.master_enable, route.domain_id, route.flow_id, route.sender_id);
+            continue;
+        }
+        bool const video = kind == LegKind::Video;
+        auto const id = video ? impl_->ids.videoReceiver(channel) : impl_->ids.audioReceiver(channel);
+        picojson::object leg{{"mxl_domain_id", text(route.domain_id)}, {"mxl_flow_id", text(route.flow_id)}};
+        picojson::object activation{{"mode", picojson::value("activate_immediate")}};
+        picojson::object params{{"master_enable", picojson::value(route.master_enable)}, {"sender_id", text(route.sender_id)},
+            {"activation", picojson::value(activation)}, {"transport_params", picojson::value(picojson::array{picojson::value(leg)})}};
+        patches.push_back(picojson::value(picojson::object{{"id", picojson::value(id)}, {"params", picojson::value(params)}}));
+        open[id] = "channel " + std::to_string(channel) + (video ? " video" : " audio");
+    }
+    if (patches.size() < routes.size())
+    {
+        try
+        {
+            saveConnections(impl_->cfg, impl_->book);
+        }
+        catch (ConfigError const& ex)
+        {
+            log::error("is05_state_save_failed", {{"error", ex.what()}}); // as after an activation
+        }
+    }
+    if (!patches.empty())
+    {
+        auto const url = "http://127.0.0.1:" + std::to_string(impl_->cfg.nmos_port) + "/x-nmos/connection/v1.2/bulk/receivers";
+        std::string err;
+        auto const answer = json::parse(httpPostJson(url, picojson::value(patches).serialize(), 5000).body, &err);
+        for (auto const& item : answer.is<picojson::array>() ? answer.get<picojson::array>() : picojson::array{})
+        {
+            if (item.is<picojson::object>() && item.contains("code") && item.get("code").is<double>() && item.get("code").get<double>() == 200)
+            {
+                open.erase(json::fieldString(item, "id"));
+            }
+        }
+    }
+    std::string failed;
+    for (auto const& [id, name] : open)
+    {
+        failed += (failed.empty() ? "" : ", ") + name;
+    }
+    return failed;
+}
+
 #if !defined(MWM_WITH_NMOS)
 void NmosNode::start()
 {

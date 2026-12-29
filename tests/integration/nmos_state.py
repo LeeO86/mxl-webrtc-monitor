@@ -77,9 +77,12 @@ def monitor():
     return process
 
 
-def launch(log, web=WEB, state="/state"):
-    return start([BIN], log, MXL_DOMAIN_SCAN_PATH=work + "/mxl", STATE_DIR=work + state, MONITOR_CHANNELS="1", HOST_ID="nmos-state",
-                    NMOS_SEED="nmos-state", ENCODER="x264", NMOS_REGISTRY_ADDRESS="127.0.0.1", NMOS_REGISTRY_PORT=str(REG), NMOS_PORT=str(NMOS),
+def launch(log, web=WEB, state="/state", **env):
+    if not os.path.exists(work + state + ".json"):
+        with open(work + state + ".json", "w") as file:
+            file.write("{}")
+    return start([BIN], log, **env, MXL_DOMAIN_SCAN_PATH=work + "/mxl", STATE_DIR=work + state, MONITOR_CHANNELS="1", HOST_ID="nmos-state",
+                    NMOS_SEED="nmos-state", ENCODER="x264", MONITOR_CONFIG_FILE=work + state + ".json", NMOS_REGISTRY_ADDRESS="127.0.0.1", NMOS_REGISTRY_PORT=str(REG), NMOS_PORT=str(NMOS),
                     WEB_PORT=str(web), MEDIAMTX_RTSP_PORT=str(PORT + 30), MEDIAMTX_API_URL=f"http://127.0.0.1:{PORT + 31}",
                     MEDIAMTX_WHEP_PORT=str(PORT + 34), MEDIAMTX_HLS_PORT=str(PORT + 35), MEDIAMTX_ICE_UDP_PORT=str(PORT + 36), SHUTDOWN_TIMEOUT_S="8")
 
@@ -154,6 +157,25 @@ try:
     agree("active without a sender", True, None)
     activate(rx, True, SENDER, "auto", FLOW)
     agree("domain auto", True, SENDER)
+
+    # A wrong id is refused and changes nothing, whether it would apply now, later or not yet.
+    def sides():
+        return [json.loads(http(f"/x-nmos/connection/v1.2/single/receivers/{rx}/{side}", NMOS)[1]) for side in ("staged", "active")]
+
+    def leg(domain, flow):
+        return [{"mxl_domain_id": domain, "mxl_flow_id": flow}]
+
+    before = sides()
+    for wrong in ({"transport_params": leg("not-a-uuid", FLOW)}, {"transport_params": leg(DOMAIN, "not-a-uuid")}, {"transport_params": leg(DOMAIN, FLOW + "0")},
+                  {"transport_params": leg(5, FLOW)}, {"sender_id": "not-a-uuid"}):
+        for when in (None, {"mode": "activate_immediate"}, {"mode": "activate_scheduled_relative", "requested_time": "60:0"}):
+            patch = dict(wrong, master_enable=False, **({"activation": when} if when else {}))
+            code, body = http(f"/x-nmos/connection/v1.2/single/receivers/{rx}/staged", NMOS, "PATCH", patch)
+            expect((code, sides() == before), (400, True), f"PATCH {patch}: {body}")
+            code, body = http("/x-nmos/connection/v1.2/bulk/receivers", NMOS, "POST", [{"id": rx, "params": patch}])
+            expect((code, json.loads(body)[0]["code"], sides() == before), (200, 400, True), f"bulk {patch}: {body}")
+    agree("wrong ids refused with 400", True, SENDER)
+
     activate(rx, False, None, None, None)
     agree("switched off, sender null", False, None)
     stop(app)
@@ -165,6 +187,54 @@ try:
     expect((code, seconds < 8), (143, True), f"stop after {seconds:.1f} s")
     app = monitor()
     agree("active, after a restart", True, SENDER)
+
+    # The export has the connections; an import sets them through IS-05, and only when asked to.
+    def imported(query, document):
+        code, body = http("/api/v1/config/import" + query, WEB, "POST", document)
+        expect(code, 200, "import " + body)
+
+    def activations():
+        with open(work + "/monitor.log") as log:
+            return log.read().count('"event":"nmos_activation"')
+
+    export = json.loads(http("/api/v1/config/export")[1])
+    count = activations()
+    imported("?connections=1", export)
+    expect(activations(), count, "activations for the same connections")
+    activate(rx, False, None, None, None)
+    imported("", export)
+    agree("import without the connections", False, None)
+    imported("?connections=1", export)
+    agree("import with the connections", True, SENDER)
+    imported("?connections=1", dict(export, connections={"channels": []}))
+    agree("import without this receiver: disconnected", False, SENDER)
+
+    def staged(mode, when=None):
+        expect(http(f"/x-nmos/connection/v1.2/single/receivers/{rx}/staged", NMOS, "PATCH", {"activation": {"mode": mode, "requested_time": when}})[0],
+               200 if mode is None else 202, f"PATCH activation {mode}")
+
+    staged("activate_scheduled_relative", "60:0")
+    code, body = http("/api/v1/config/import?connections=1", WEB, "POST", export)
+    expect((code, "channel 1 video" in body), (500, True), "import while a controller holds the receiver: " + body)
+    staged(None)
+    agree("import refused by the receiver", False, SENDER)
+    imported("?connections=1", export)
+    stop(app)
+    app = monitor()
+    agree("imported connection, after a restart", True, SENDER)
+    stop(app)
+
+    # Without NMOS receivers the route is set directly, and saved.
+    for what in ("import", "restart"):
+        app = launch("monitor.log", state="/plain", NMOS_ENABLE="false")
+        wait_for(lambda: http("/livez")[0] == 200, 20, "start without NMOS")
+        if what == "import":
+            imported("?connections=1", export)
+        own = json.loads(http("/api/v1/channels")[1])["channels"][0]["video"]
+        expect((own["master_enable"], own["mxl_flow_id"], own["sender_id"]), (True, FLOW, SENDER), "NMOS off, " + what)
+        stop(app)
+    print("ok: import with NMOS off")
+    app = monitor()
 
     # A registry whose host takes connections and never answers.
     reg.kill()

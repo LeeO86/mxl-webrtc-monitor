@@ -44,6 +44,8 @@ public:
     void setMediamtxVersion(std::function<std::string()> probe);
     // The media thread that has not moved for 10 s, or empty (/livez).
     void setStalledThread(std::function<std::string()> probe);
+    // Sets routes; returns the receivers that did not take theirs, or empty (import with connections).
+    void setConnect(std::function<std::string(std::vector<ChannelRoute> const&)> connect);
     void setNmosSummary(std::function<std::string()> summary);
     void setMediamtxProcess(std::function<ProcessState()> probe);
 
@@ -66,6 +68,7 @@ private:
     std::function<bool()> mediamtx_;
     std::function<std::string()> mediamtxVersion_;
     std::function<std::string()> stalledThread_;
+    std::function<std::string(std::vector<ChannelRoute> const&)> connect_;
     std::function<std::string()> nmosSummary_;
     std::function<ProcessState()> mediamtxProcess_;
 };

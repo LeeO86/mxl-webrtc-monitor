@@ -131,7 +131,7 @@ export async function applyDraft(index) {
 // ---- settings (configuration file) -------------------------------------------
 
 export const settingsEdits = reactive({}); // key -> new value, or null to remove the file value
-export const importDraft = reactive({ text: "" });
+export const importDraft = reactive({ text: "", connections: false });
 
 /** PUT /api/v1/config: the file layer is replaced, so it carries every file value plus the edits. */
 export async function saveSettings() {
@@ -155,8 +155,8 @@ export async function saveSettings() {
   return result;
 }
 
-export async function importConfig(text) {
-  const result = await api.post("/api/v1/config/import", text);
+export async function importConfig(text, connections) {
+  const result = await api.post("/api/v1/config/import" + (connections ? "?connections=1" : ""), text);
   live.config = result;
   refreshChannels();
   return result;
