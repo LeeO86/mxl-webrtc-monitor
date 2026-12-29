@@ -375,7 +375,7 @@ std::string settingText(std::string const& key, picojson::value const& value)
     }
     if (value.is<double>())
     {
-        return std::to_string(static_cast<long long>(value.get<double>()));
+        return value.serialize(); // 1.5 stays 1.5, and the setting refuses it
     }
     if (key == "NMOS_TAGS" && value.is<picojson::object>())
     {
@@ -522,6 +522,29 @@ std::map<std::string, std::string> settingsFromImport(std::string const& documen
                 throw ConfigError("channels entries must be objects");
             }
             appendChannelObject(item.get<picojson::object>(), out);
+        }
+    }
+    return out;
+}
+
+std::map<std::string, std::set<int>> duplicateLabels(Config const& cfg)
+{
+    std::map<std::string, std::set<int>> video;
+    std::map<std::string, std::set<int>> audio;
+    for (auto const& channel : cfg.channels)
+    {
+        video[channel.video_label].insert(channel.index);
+        audio[channel.audio_label].insert(channel.index);
+    }
+    std::map<std::string, std::set<int>> out;
+    for (auto const* labels : {&video, &audio})
+    {
+        for (auto const& [label, channels] : *labels)
+        {
+            if (channels.size() > 1)
+            {
+                out[label].insert(channels.begin(), channels.end());
+            }
         }
     }
     return out;
@@ -872,8 +895,13 @@ Config loadLayered(std::map<std::string, std::string> const& fileValues, std::ma
             }
         }
     };
-    take(applyAliases(fileValues), ValueOrigin::File);
-    take(applyAliases(envValues), ValueOrigin::Env);
+    // An empty value is not set. Only a channel key in the file must have one: a label is changed there.
+    auto file = applyAliases(fileValues);
+    std::erase_if(file, [](auto const& item) { return item.second.empty() && !isRuntimeKey(item.first); });
+    auto env = applyAliases(envValues);
+    std::erase_if(env, [](auto const& item) { return item.second.empty(); });
+    take(file, ValueOrigin::File);
+    take(env, ValueOrigin::Env);
     auto cfg = parseConfig(merged, channelOverrides);
     if (origin != nullptr)
     {
@@ -1086,23 +1114,7 @@ std::map<std::string, std::string> parseConfigFile(std::string const& text, std:
                     {
                         continue;
                     }
-                    std::string text;
-                    if (fieldValue.is<std::string>())
-                    {
-                        text = fieldValue.get<std::string>();
-                    }
-                    else if (fieldValue.is<bool>())
-                    {
-                        text = fieldValue.get<bool>() ? "true" : "false";
-                    }
-                    else if (fieldValue.is<double>())
-                    {
-                        text = std::to_string(static_cast<long long>(fieldValue.get<double>()));
-                    }
-                    else
-                    {
-                        throw ConfigError("unsupported channel field " + field);
-                    }
+                    auto const text = settingText(field, fieldValue);
                     std::string mapped = field;
                     for (auto& c : mapped)
                     {

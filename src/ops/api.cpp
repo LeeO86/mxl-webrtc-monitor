@@ -486,7 +486,7 @@ HttpResponse Api::handle(HttpRequest const& request)
             }
             else if (value.is<double>())
             {
-                text = std::to_string(static_cast<long long>(value.get<double>()));
+                text = value.serialize();
             }
             else
             {
