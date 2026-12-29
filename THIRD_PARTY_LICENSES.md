@@ -24,7 +24,7 @@ What the container image ships beside the monitor itself (MIT, `LICENSE`). Writt
 | Boost headers (in nmos-cpp) | 1.83.0-2.1ubuntu3.3 | BSL-1.0 | https://www.boost.org | `boost` |
 | Vue (in the web UI) | 3.5.43 | MIT | https://github.com/vuejs/core | `vue` |
 | hls.js (in the web UI) | 1.7.3 | Apache-2.0 | https://github.com/video-dev/hls.js | `hls.js` |
-| mxl-webrtc-monitor | 1.5.0 | MIT | https://github.com/LeeO86/mxl-webrtc-monitor | `mxl-webrtc-monitor` |
+| mxl-webrtc-monitor | 1.6.0 | MIT | https://github.com/LeeO86/mxl-webrtc-monitor | `mxl-webrtc-monitor` |
 
 The monitor encodes with x264 (GPL-2.0-or-later) and loads FFmpeg through GStreamer; Ubuntu builds FFmpeg
 with its GPL parts. Both, and GStreamer (LGPL-2.1-or-later), are in the package list below.

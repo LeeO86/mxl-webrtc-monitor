@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## 1.6.0
+
 `/livez` sees a media thread that hangs, empty settings count as not set, missing audio samples are counted, and the image has all licence texts.
 
 ### Changes to know before the update

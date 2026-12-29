@@ -175,7 +175,10 @@ try:
     os.kill(frozen, signal.SIGSTOP)
     stop(app)
     code = http(query, int(registry[1]))[0]
-    os.kill(frozen, signal.SIGKILL)
+    try:
+        os.kill(frozen, signal.SIGKILL)
+    except ProcessLookupError:
+        pass  # the monitor has already killed it
     if code != 404:
         fail(f"the node is still in the registry after the stop: {code}")
     print("ok: the node leaves the registry although MediaMTX is frozen")
