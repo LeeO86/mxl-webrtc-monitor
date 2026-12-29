@@ -247,7 +247,7 @@ public:
     // "channel 1 video" when that thread has not moved for 10 s; empty when both do, and during the stop.
     std::string stalledThread() const
     {
-        if (running_.load() && (videoBeat_.stalled() || audioBeat_.stalled()))
+        if (running_.load() && !pipelineWork_.load() && (videoBeat_.stalled() || audioBeat_.stalled()))
         {
             return "channel " + std::to_string(index_) + (videoBeat_.stalled() ? " video" : " audio");
         }
@@ -386,6 +386,31 @@ private:
         return instance != nullptr;
     }
 
+    // Pauses the watch of both threads (the audio thread waits for pipeMu_) while a pipeline is closed or
+    // built: the close asks the preview server and waits for its answer. Used with pipeMu_ held.
+    class PipelineWork
+    {
+    public:
+        explicit PipelineWork(Slot& slot)
+            : slot_(slot)
+        {
+            slot_.pipelineWork_.store(true);
+        }
+        ~PipelineWork()
+        {
+            auto const ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begin_).count();
+            slot_.videoBeat_.skip(ms);
+            slot_.audioBeat_.skip(ms);
+            slot_.pipelineWork_.store(false);
+        }
+        PipelineWork(PipelineWork const&) = delete;
+        PipelineWork& operator=(PipelineWork const&) = delete;
+
+    private:
+        Slot& slot_;
+        std::chrono::steady_clock::time_point begin_ = std::chrono::steady_clock::now();
+    };
+
     void destroyPipeline()
     {
         std::lock_guard const lock{pipeMu_};
@@ -393,6 +418,7 @@ private:
         {
             return;
         }
+        PipelineWork const work{*this};
         gst_element_set_state(pipeline_, GST_STATE_NULL);
         if (vsrc_ != nullptr)
         {
@@ -446,6 +472,7 @@ private:
         {
             return true;
         }
+        PipelineWork const work{*this};
         if (pipeline_ != nullptr)
         {
             gst_element_set_state(pipeline_, GST_STATE_NULL);
@@ -511,8 +538,9 @@ private:
             launch += "x264enc name=enc tune=zerolatency speed-preset=ultrafast bitrate=" + std::to_string(settings.video_bitrate_kbps) +
                       " key-int-max=" + std::to_string(gop) + " bframes=0 byte-stream=true aud=true option-string=scenecut=0 ! ";
         }
+        // tcp-timeout (20 s by default): how long a request, also the TEARDOWN of a close, waits for the server.
         launch += "h264parse config-interval=-1 ! queue name=pubq ! rtspclientsink name=sink location=\"" + cfg_.publishUrl() + "/" + cfg_.streamPath(index_) +
-                  "\" protocols=tcp latency=0 ";
+                  "\" protocols=tcp latency=0 tcp-timeout=5000000 ";
         if (withAudio)
         {
             launch += "appsrc name=asrc is-live=true format=time do-timestamp=false block=false max-buffers=4 leaky-type=downstream ! ";
@@ -1568,6 +1596,7 @@ private:
     std::atomic<bool> running_{false};
     Heartbeat videoBeat_;
     Heartbeat audioBeat_;
+    std::atomic<bool> pipelineWork_{false};
     std::thread videoThread_;
     std::thread audioThread_;
     mxlInstance videoInstance_ = nullptr;

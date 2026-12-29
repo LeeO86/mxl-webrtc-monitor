@@ -148,7 +148,7 @@ void refreshLabels(mwm::Config const& cfg, mwm::ChannelBook& book)
         auto const label = mwm::json::fieldString(root, "label");
         if (!label.empty())
         {
-            book.setSourceLabel(view.settings.index, label);
+            book.setSourceLabel(view.settings.index, view.video.sender_id, label);
         }
     }
 }
@@ -175,6 +175,10 @@ int main(int argc, char** argv)
             cfg.config_file = fileIt->second;
         }
         mwm::log::setLevel(cfg.log_level);
+        // Before anything starts: a container's first process ignores a signal it has no handler for.
+        std::signal(SIGINT, onSignal);
+        std::signal(SIGTERM, onSignal);
+        std::signal(SIGALRM, onAlarm);
         // MONITOR_SIMD picks the preview conversion's code (auto, avx2 or scalar).
         auto const simd = mwm::applySimdEnvironment();
         if (!simd.warning.empty())
@@ -256,6 +260,7 @@ int main(int argc, char** argv)
             api.setMediamtxProcess([&mediamtx] { return mwm::ProcessState{mediamtx.running(), mediamtx.restarts()}; });
         }
         api.setStalledThread([&media] { return gStop ? std::string{} : media.stalledThread(); });
+        api.setConnect([&nmos](std::vector<mwm::ChannelRoute> const& routes) { return nmos.connect(routes); });
         api.setNmosSummary([&] { return nmos.summary(); });
         mwm::HttpServer server;
         server.setHandler([&](mwm::HttpRequest const& request) { return api.handle(request); });
@@ -296,9 +301,6 @@ int main(int argc, char** argv)
             server.stop();
             return 75;
         }
-        std::signal(SIGINT, onSignal);
-        std::signal(SIGTERM, onSignal);
-        std::signal(SIGALRM, onAlarm);
         // The registry and MediaMTX are asked on a thread of their own: one that does not answer must not
         // hold up the updates of the web UI or the stop.
         std::thread poll([&] {
@@ -342,12 +344,14 @@ int main(int argc, char** argv)
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
         ::alarm(static_cast<unsigned>(cfg.shutdown_timeout_s));
+        // At the same time: a preview server that does not answer holds up media.stop(), and the node still has to leave the registry.
+        std::thread leaveRegistry([&nmos] { nmos.stop(); });
         media.stop();
         if (cfg.mxl_cleanup_on_exit)
         {
             mwm::log::info("mxl_cleanup_skipped", {{"reason", "monitor owns no output domain"}});
         }
-        nmos.stop();
+        leaveRegistry.join();
         poll.join();
         tsl.stop();
         server.stop();

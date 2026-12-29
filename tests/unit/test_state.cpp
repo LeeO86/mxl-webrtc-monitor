@@ -68,4 +68,10 @@ TEST_CASE("a media thread counts as stalled only after its first turn")
     CHECK(beat.stalled(5));
     beat.beat();
     CHECK_FALSE(beat.stalled(1000));
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    beat.skip(1000); // a pipeline was built
+    CHECK_FALSE(beat.stalled(5));
+    mwm::Heartbeat fresh;
+    fresh.skip(1000);
+    CHECK_FALSE(fresh.stalled(0));
 }

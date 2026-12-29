@@ -3,9 +3,12 @@
 #include "util/atomicfile.hpp"
 #include "util/jsonutil.hpp"
 #include "util/logging.hpp"
+#include "util/uuid.hpp"
 
 #include <filesystem>
 #include <fstream>
+#include <mutex>
+#include <set>
 #include <sstream>
 
 namespace mwm
@@ -57,6 +60,39 @@ void applyLeg(ChannelBook& book, int index, LegKind kind, picojson::value const&
     }
     book.setRoute(index, kind, enable, fieldOrEmpty(value, "mxl_domain_id"), fieldOrEmpty(value, "mxl_flow_id"), fieldOrEmpty(value, "sender_id"));
 }
+
+// The next connection writes is05.json anew: what could not be read stays beside it.
+void ignoreFile(std::filesystem::path const& path, std::string const& error)
+{
+    auto const kept = path.string() + ".invalid";
+    std::error_code ec;
+    std::filesystem::rename(path, kept, ec);
+    log::warn("is05_state_ignored", {{"path", path.string()}, {"error", error}, {"kept_as", ec ? "" : kept}});
+}
+
+LegRoute readRoute(picojson::value const& leg, std::string const& where)
+{
+    if (!leg.is<picojson::object>() || !leg.contains("master_enable") || !leg.get("master_enable").is<bool>())
+    {
+        throw ConfigError(where + " needs master_enable (true or false)");
+    }
+    LegRoute route;
+    route.master_enable = leg.get("master_enable").get<bool>();
+    for (auto const& [key, out] : {std::pair{"mxl_domain_id", &route.domain_id}, {"mxl_flow_id", &route.flow_id}, {"sender_id", &route.sender_id}})
+    {
+        if (!leg.contains(key) || leg.get(key).is<picojson::null>())
+        {
+            continue;
+        }
+        auto const id = leg.get(key).is<std::string>() ? parseUuid(leg.get(key).get<std::string>()) : std::nullopt;
+        if (!id)
+        {
+            throw ConfigError(where + ": " + key + " must be a UUID or null");
+        }
+        *out = *id;
+    }
+    return route;
+}
 } // namespace
 
 void loadConnections(Config const& cfg, ChannelBook& book)
@@ -73,14 +109,14 @@ void loadConnections(Config const& cfg, ChannelBook& book)
     auto const root = json::parse(buffer.str(), &err);
     if (!err.empty() || !root.is<picojson::object>())
     {
-        log::warn("is05_state_ignored", {{"path", path.string()}, {"error", err.empty() ? "not a JSON object" : err}});
+        ignoreFile(path, err.empty() ? "not a JSON object" : err);
         return;
     }
     auto const& obj = root.get<picojson::object>();
     auto const channels = obj.find("channels");
     if (channels == obj.end() || !channels->second.is<picojson::array>())
     {
-        log::warn("is05_state_ignored", {{"path", path.string()}, {"error", "channels array missing"}});
+        ignoreFile(path, "channels array missing");
         return;
     }
     for (auto const& item : channels->second.get<picojson::array>())
@@ -114,10 +150,8 @@ void loadConnections(Config const& cfg, ChannelBook& book)
     log::info("is05_state_loaded", {{"path", path.string()}});
 }
 
-void saveConnections(Config const& cfg, ChannelBook const& book)
+picojson::value connectionsJson(ChannelBook const& book)
 {
-    std::error_code ec;
-    std::filesystem::create_directories(cfg.state_dir, ec);
     picojson::object root;
     root["version"] = picojson::value(1.0);
     picojson::array channels;
@@ -130,10 +164,75 @@ void saveConnections(Config const& cfg, ChannelBook const& book)
         channels.push_back(picojson::value(item));
     }
     root["channels"] = picojson::value(channels);
+    return picojson::value(root);
+}
+
+void saveConnections(Config const& cfg, ChannelBook const& book)
+{
+    static std::mutex mu; // an activation and an import may save at the same time
+    std::lock_guard const lock{mu};
+    std::error_code ec;
+    std::filesystem::create_directories(cfg.state_dir, ec);
     auto const path = connectionsPath(cfg);
-    if (!writeFileAtomic(path.string(), picojson::value(root).serialize()))
+    if (!writeFileAtomic(path.string(), connectionsJson(book).serialize()))
     {
         throw ConfigError("cannot write " + path.string());
     }
+}
+
+std::vector<ChannelRoute> readConnections(std::string const& document)
+{
+    std::string err;
+    auto const root = json::parse(document, &err);
+    if (!err.empty() || !root.is<picojson::object>() || !root.contains("connections") || !root.get("connections").is<picojson::object>() ||
+        !root.get("connections").contains("channels") || !root.get("connections").get("channels").is<picojson::array>())
+    {
+        throw ConfigError("the document has no connections with a list of channels");
+    }
+    std::vector<ChannelRoute> routes;
+    std::set<int> seen;
+    for (auto const& item : root.get("connections").get("channels").get<picojson::array>())
+    {
+        double const number = item.is<picojson::object>() && item.contains("index") && item.get("index").is<double>() ? item.get("index").get<double>() : 0;
+        int const index = number >= 1 && number <= 1000 ? static_cast<int>(number) : 0;
+        if (index == 0 || index != number || !seen.insert(index).second)
+        {
+            throw ConfigError("connections: each channel needs its own index (1, 2, ...)");
+        }
+        for (auto const& [key, kind] : {std::pair{"video", LegKind::Video}, {"audio", LegKind::Audio}})
+        {
+            if (item.contains(key))
+            {
+                routes.push_back({index, kind, readRoute(item.get(key), "connections of channel " + std::to_string(index) + ", " + key)});
+            }
+        }
+    }
+    return routes;
+}
+
+std::vector<ChannelRoute> routeChanges(ChannelBook const& book, std::vector<ChannelRoute> const& wanted)
+{
+    std::vector<ChannelRoute> changes;
+    for (auto const& view : book.snapshot())
+    {
+        for (auto const kind : {LegKind::Video, LegKind::Audio})
+        {
+            auto const& now = kind == LegKind::Video ? view.video : view.audio;
+            auto next = now;
+            next.master_enable = false;
+            for (auto const& item : wanted)
+            {
+                if (item.channel == view.settings.index && item.kind == kind)
+                {
+                    next = item.route;
+                }
+            }
+            if (next.master_enable != now.master_enable || next.domain_id != now.domain_id || next.flow_id != now.flow_id || next.sender_id != now.sender_id)
+            {
+                changes.push_back({view.settings.index, kind, next});
+            }
+        }
+    }
+    return changes;
 }
 } // namespace mwm

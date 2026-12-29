@@ -144,6 +144,41 @@ try:
     wait_for(lambda: http("/livez")[0] == 200, 5, "200 when the thread moves again")
     print("ok: 200 again")
     stop(app)
+
+    # The built-in MediaMTX: slow at the start, then frozen (SIGSTOP) while a preview is built anew and at the stop.
+    registry = str(PORT + 20), str(PORT + 21)
+    start([sys.executable, os.path.dirname(os.path.abspath(__file__)) + "/fake_registry.py", *registry], "registry.log")
+    app = monitor("frozen.log", STATE_DIR=work + "/state2", NMOS_REGISTRY_ADDRESS="127.0.0.1", NMOS_REGISTRY_PORT=registry[0], SHUTDOWN_TIMEOUT_S="8")
+
+    def server():
+        return subprocess.run(["pgrep", "-P", str(app.pid), "-x", "mediamtx"], capture_output=True, text=True).stdout.split()
+
+    def publishing():
+        return [c["preview"]["state"] for c in json.loads(http("/api/v1/channels")[1] or '{"channels":[]}')["channels"]] == ["publishing"] * 2
+
+    wait_for(server, 10, "MediaMTX")
+    frozen = int(server()[0])
+    os.kill(frozen, signal.SIGSTOP)
+    time.sleep(4)
+    os.kill(frozen, signal.SIGCONT)
+    print(f"ok: publishing {wait_for(publishing, 20, 'publishing with a MediaMTX that starts slowly'):.1f} s after a slow start")
+    node = json.loads(http("/api/v1/nmos")[1])["node_id"]
+    query = f"/x-nmos/query/v1.3/nodes/{node}"
+    wait_for(lambda: http(query, int(registry[1]))[0] == 200, 20, "registered")
+
+    os.kill(frozen, signal.SIGSTOP)
+    for channel in (1, 2):
+        http(f"/api/v1/channels/{channel}", WEB, "PATCH", {"video_bitrate_kbps": 1500})
+    stays_live(25, "while previews are built anew with a frozen MediaMTX")
+    os.kill(frozen, signal.SIGCONT)
+    wait_for(publishing, 30, "publishing again")
+    os.kill(frozen, signal.SIGSTOP)
+    stop(app)
+    code = http(query, int(registry[1]))[0]
+    os.kill(frozen, signal.SIGKILL)
+    if code != 404:
+        fail(f"the node is still in the registry after the stop: {code}")
+    print("ok: the node leaves the registry although MediaMTX is frozen")
 finally:
     for child in children:
         if child.poll() is None:

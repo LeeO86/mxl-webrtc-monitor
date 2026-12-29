@@ -14,6 +14,14 @@ public:
     static constexpr std::int64_t kLimitMs = 10000;
 
     void beat() { last_.store(now()); }
+    // This time does not count, e.g. while a pipeline waits for its server.
+    void skip(std::int64_t ms)
+    {
+        if (last_.load() != 0)
+        {
+            last_.fetch_add(ms);
+        }
+    }
     // The loop runs and has not moved for longer than the limit.
     bool stalled(std::int64_t limitMs = kLimitMs) const
     {

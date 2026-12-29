@@ -45,7 +45,10 @@ std::string decodeChunked(std::string const& body)
     return out;
 }
 
-HttpGetResult httpGet(std::string const& url, int timeoutMs)
+namespace
+{
+// content: what follows the common header lines, with the empty line.
+HttpGetResult httpRequest(std::string const& method, std::string const& url, std::string const& content, int timeoutMs)
 {
     HttpGetResult result;
     auto parsed = splitHostPort(url);
@@ -98,7 +101,7 @@ HttpGetResult httpGet(std::string const& url, int timeoutMs)
         result.error = "connect failed";
         return result;
     }
-    std::string request = "GET " + path + " HTTP/1.1\r\nHost: " + parsed->first + "\r\nConnection: close\r\n\r\n";
+    std::string request = method + " " + path + " HTTP/1.1\r\nHost: " + parsed->first + "\r\nConnection: close\r\n" + content;
     if (::send(fd, request.data(), request.size(), MSG_NOSIGNAL) < 0)
     {
         ::close(fd);
@@ -139,5 +142,16 @@ HttpGetResult httpGet(std::string const& url, int timeoutMs)
         result.body = decodeChunked(result.body);
     }
     return result;
+}
+} // namespace
+
+HttpGetResult httpGet(std::string const& url, int timeoutMs)
+{
+    return httpRequest("GET", url, "\r\n", timeoutMs);
+}
+
+HttpGetResult httpPostJson(std::string const& url, std::string const& body, int timeoutMs)
+{
+    return httpRequest("POST", url, "Content-Type: application/json\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body, timeoutMs);
 }
 } // namespace mwm
