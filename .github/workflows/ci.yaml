@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # container.yaml runs these tests before it builds a release image.
+  workflow_call:
 
 jobs:
   build-and-test:
@@ -119,3 +121,9 @@ jobs:
           export LD_LIBRARY_PATH=/opt/mxl/lib
           export MEDIAMTX_BIN=/tmp/mediamtx/mediamtx
           tests/integration/nmos_state.py build/mxl-webrtc-monitor
+
+      - name: Integration, liveness and settings that end the start
+        run: |
+          export LD_LIBRARY_PATH=/opt/mxl/lib
+          export MEDIAMTX_BIN=/tmp/mediamtx/mediamtx
+          tests/integration/liveness.py build/mxl-webrtc-monitor build/mxl-flow-writer

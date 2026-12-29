@@ -97,6 +97,7 @@ const tallyTitle = computed(() => {
         <span :class="{ warn: stateKind(c.audio.state) === 'warn' }">{{ audioText }}</span>
         <span>{{ c.encoder || "–" }} · {{ c.preview_height }}p</span>
         <span :title="`${c.viewers.webrtc} WebRTC, ${c.viewers.hls} HLS`">viewers {{ c.viewers.webrtc + c.viewers.hls }}</span>
+        <span v-if="c.label_duplicate" class="warn">label used twice</span>
         <span class="spacer"></span>
         <Pill :text="MODES[mode].text" :kind="MODES[mode].kind" title="what this page plays" />
       </div>

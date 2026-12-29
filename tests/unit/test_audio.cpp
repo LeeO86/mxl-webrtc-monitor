@@ -70,3 +70,22 @@ TEST_CASE("audio reads are placed at the target and then follow the cursor")
     CHECK(plan.resync);
     CHECK(plan.start == 199040);
 }
+
+TEST_CASE("missing audio samples: skipped or not there in time")
+{
+    mwm::SampleGaps gaps;
+    gaps.read(1000, 960);
+    gaps.read(1960, 960);
+    CHECK(gaps.missing() == 0);
+    // Silence was sent for 480 samples, then the reader went on after them.
+    gaps.read(3400, 960);
+    CHECK(gaps.missing() == 480);
+    // Placed again a little earlier: nothing is missing, and the same samples do not count twice.
+    gaps.read(3000, 960);
+    gaps.read(3960, 960);
+    CHECK(gaps.missing() == 480);
+    // The flow was made again with other indexes.
+    gaps.restart();
+    gaps.read(900000, 960);
+    CHECK(gaps.missing() == 480);
+}

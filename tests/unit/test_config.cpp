@@ -64,3 +64,69 @@ TEST_CASE("config file channels array")
     CHECK(flat.at("CH1_VIDEO_LABEL") == "PGM");
     CHECK(flat.at("CH1_AUDIO_PAIR") == "2");
 }
+
+TEST_CASE("an empty value is not set")
+{
+    std::map<std::string, mwm::ValueOrigin> origin;
+    auto const cfg = mwm::loadLayered({{"WEB_PORT", "9000"}, {"NMOS_LABEL", "File"}, {"LOG_LEVEL", ""}},
+        {{"WEB_PORT", ""}, {"NMOS_LABEL", ""}, {"NMOS_ENABLE", ""}, {"MONITOR_CHANNELS", ""}, {"STATE_DIR", ""}, {"CH1_OVERLAY", ""}, {"MEDIAMTX_RTSP_URL", ""}}, {},
+        &origin);
+    CHECK(cfg.web_port == 9000);
+    CHECK(cfg.nmos_label == "File");
+    CHECK(cfg.log_level == "info");
+    CHECK(cfg.nmos_enable);
+    CHECK(cfg.monitor_channels == 4);
+    CHECK(cfg.state_dir == "/config");
+    CHECK(cfg.channels[0].overlay);
+    CHECK(origin.at("WEB_PORT") == mwm::ValueOrigin::File);
+    CHECK(origin.at("NMOS_ENABLE") == mwm::ValueOrigin::Default);
+}
+
+TEST_CASE("yes/no settings and the log level take their words only, and say which setting is wrong")
+{
+    auto const error = [](std::map<std::string, std::string> const& values) -> std::string {
+        try
+        {
+            mwm::loadLayered({}, values, {});
+        }
+        catch (mwm::ConfigError const& ex)
+        {
+            return ex.what();
+        }
+        return "";
+    };
+    for (std::string const key : {"NMOS_ENABLE", "NMOS_DNS_SD", "MXL_CLEANUP_ON_EXIT", "METRICS_AUDIO_PEAK", "TSL_ENABLE", "CH1_OVERLAY", "CH1_TALLY_TEXT"})
+    {
+        for (std::string const value : {"true", "FALSE", "1", "0", "Yes", "no", "ON", "off"})
+        {
+            CHECK(error({{key, value}}).empty());
+        }
+        for (std::string const value : {"ture", "2", "enabled", "0.5", " true"})
+        {
+            CHECK(error({{key, value}}).find(key) != std::string::npos);
+        }
+    }
+    CHECK(error({{"LOG_LEVEL", "verbose"}}).find("LOG_LEVEL") != std::string::npos);
+    CHECK(error({{"LOG_LEVEL", "DEBUG"}}).empty());
+}
+
+TEST_CASE("numbers with a fraction in the configuration file are refused, not cut")
+{
+    for (auto const* text : {R"({"MONITOR_CHANNELS":2.5})", R"({"NMOS_ENABLE":0.5})", R"({"channels":[{"index":1,"max_fps":12.5}]})"})
+    {
+        CHECK_THROWS_AS(mwm::parseConfig(mwm::parseConfigFile(text, nullptr)), mwm::ConfigError);
+    }
+    auto const cfg = mwm::parseConfig(mwm::parseConfigFile(R"({"MONITOR_CHANNELS":2,"NMOS_ENABLE":0,"WEB_PORT":18100})", nullptr));
+    CHECK(cfg.monitor_channels == 2);
+    CHECK_FALSE(cfg.nmos_enable);
+    CHECK(cfg.web_port == 18100);
+}
+
+TEST_CASE("labels that several channels have")
+{
+    CHECK(mwm::duplicateLabels(mwm::parseConfig({})).empty());
+    // The video and the audio label of one channel may be the same.
+    auto const labels = mwm::duplicateLabels(
+        mwm::parseConfig({{"CH1_VIDEO_LABEL", "PGM"}, {"CH1_AUDIO_LABEL", "PGM"}, {"CH3_VIDEO_LABEL", "PGM"}, {"CH2_AUDIO_LABEL", "Desk"}, {"CH4_AUDIO_LABEL", "Desk"}}));
+    CHECK(labels == std::map<std::string, std::set<int>>{{"PGM", {1, 3}}, {"Desk", {2, 4}}});
+}

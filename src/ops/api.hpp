@@ -42,6 +42,8 @@ public:
     void setTimingTrusted(bool trusted);
     void setMediamtxReachable(std::function<bool()> probe);
     void setMediamtxVersion(std::function<std::string()> probe);
+    // The media thread that has not moved for 10 s, or empty (/livez).
+    void setStalledThread(std::function<std::string()> probe);
     void setNmosSummary(std::function<std::string()> summary);
     void setMediamtxProcess(std::function<ProcessState()> probe);
 
@@ -63,6 +65,7 @@ private:
     bool timingTrusted_ = true;
     std::function<bool()> mediamtx_;
     std::function<std::string()> mediamtxVersion_;
+    std::function<std::string()> stalledThread_;
     std::function<std::string()> nmosSummary_;
     std::function<ProcessState()> mediamtxProcess_;
 };

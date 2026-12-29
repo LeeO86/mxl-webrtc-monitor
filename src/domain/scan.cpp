@@ -1,6 +1,7 @@
 #include "domain/scan.hpp"
 
 #include "util/jsonutil.hpp"
+#include "util/uuid.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -50,7 +51,7 @@ std::vector<DomainInfo> scanDomains(std::string const& root)
         }
         DomainInfo info;
         info.path = entry.path().string();
-        info.id = id;
+        info.id = parseUuid(id).value_or(id); // in small letters, as NMOS writes it
         auto const& obj = rootJson.get<picojson::object>();
         auto const mirror = obj.find("x-mxl-fabrics-agent");
         info.mirror = mirror != obj.end() && mirror->second.is<picojson::object>();

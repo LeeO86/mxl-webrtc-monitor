@@ -85,6 +85,8 @@ std::string renderMetrics(Config const& cfg, std::vector<ChannelView> const& cha
     out << "# TYPE mxl_webrtc_monitor_resyncs_total counter\n";
     out << "# HELP mxl_webrtc_monitor_missing_grains_total Video grains without a picture: skipped by the writer, invalid or not read in time.\n";
     out << "# TYPE mxl_webrtc_monitor_missing_grains_total counter\n";
+    out << "# HELP mxl_webrtc_monitor_input_missing_samples_total Audio samples of the open flow that were skipped or not there in time (input: the channel).\n";
+    out << "# TYPE mxl_webrtc_monitor_input_missing_samples_total counter\n";
     out << "# HELP mxl_webrtc_monitor_flow_reopens_total Times a routed flow was made again under its id and opened again.\n";
     out << "# TYPE mxl_webrtc_monitor_flow_reopens_total counter\n";
     out << "# TYPE mxl_webrtc_monitor_read_lag_grains gauge\n";
@@ -118,6 +120,7 @@ std::string renderMetrics(Config const& cfg, std::vector<ChannelView> const& cha
         out << "mxl_webrtc_monitor_grains_dropped_total{channel=\"" << n << "\",reason=\"too_late\"} " << channel.dropped_late << "\n";
         out << "mxl_webrtc_monitor_resyncs_total{channel=\"" << n << "\"} " << channel.resyncs << "\n";
         out << "mxl_webrtc_monitor_missing_grains_total{channel=\"" << n << "\"} " << channel.missing_grains << "\n";
+        out << "mxl_webrtc_monitor_input_missing_samples_total{input=\"" << n << "\"} " << channel.missing_samples << "\n";
         out << "mxl_webrtc_monitor_flow_reopens_total{channel=\"" << n << "\",kind=\"video\"} " << channel.video_reopens << "\n";
         out << "mxl_webrtc_monitor_flow_reopens_total{channel=\"" << n << "\",kind=\"audio\"} " << channel.audio_reopens << "\n";
         out << "mxl_webrtc_monitor_read_lag_grains{channel=\"" << n << "\"} " << channel.read_lag << "\n";

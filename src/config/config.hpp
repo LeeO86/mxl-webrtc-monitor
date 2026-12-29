@@ -1,6 +1,7 @@
 #pragma once
 
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -127,6 +128,8 @@ Config parseConfig(std::map<std::string, std::string> const& values, std::vector
 Config loadLayered(std::map<std::string, std::string> const& fileValues, std::map<std::string, std::string> const& envValues,
     std::vector<ChannelSettings> const& channelOverrides, std::map<std::string, ValueOrigin>* origin = nullptr);
 
+// The labels that several channels have (video with video, audio with audio), with those channels.
+std::map<std::string, std::set<int>> duplicateLabels(Config const& cfg);
 bool isRuntimeKey(std::string const& key);
 std::vector<std::string> configKeys();
 std::map<std::string, std::string> configToMap(Config const& cfg);

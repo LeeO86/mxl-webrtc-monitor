@@ -1,6 +1,9 @@
 #include "doctest/doctest.h"
 
 #include "channel/state.hpp"
+#include "util/heartbeat.hpp"
+
+#include <thread>
 
 TEST_CASE("channel state machine")
 {
@@ -53,4 +56,16 @@ TEST_CASE("format strings")
     CHECK(mwm::formatString(1080, false, 50, 1) == "1080p50");
     CHECK(mwm::formatString(1080, true, 25, 1) == "1080i50");
     CHECK(mwm::formatString(2160, false, 60000, 1001) == "2160p59.94");
+}
+
+TEST_CASE("a media thread counts as stalled only after its first turn")
+{
+    mwm::Heartbeat beat;
+    CHECK_FALSE(beat.stalled(0));
+    beat.beat();
+    CHECK_FALSE(beat.stalled());
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK(beat.stalled(5));
+    beat.beat();
+    CHECK_FALSE(beat.stalled(1000));
 }

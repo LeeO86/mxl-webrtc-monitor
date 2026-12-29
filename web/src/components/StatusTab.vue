@@ -130,6 +130,7 @@ const num = (v, digits = 0) => (Number.isFinite(v) ? v.toFixed(digits) : "–");
           <th class="num">Grains read</th>
           <th class="num" title="encoder queue full / too late">Dropped</th>
           <th class="num">Resyncs</th>
+          <th class="num" title="audio samples skipped or not there in time">Audio<br />missing</th>
           <th class="num" title="grains behind the flow's head">Lag</th>
           <th class="num" title="NVENC to x264">Fallbacks</th>
           <th class="num">Viewers</th>
@@ -149,6 +150,7 @@ const num = (v, digits = 0) => (Number.isFinite(v) ? v.toFixed(digits) : "–");
           <td class="num">{{ num(m(c).grains_read_total) }}</td>
           <td class="num">{{ num(m(c).grains_dropped_total_queue_full) }} / {{ num(m(c).grains_dropped_total_too_late) }}</td>
           <td class="num">{{ num(m(c).resyncs_total) }}</td>
+          <td class="num">{{ num(m(c).input_missing_samples_total) }}</td>
           <td class="num">{{ num(m(c).read_lag_grains, 1) }}</td>
           <td class="num"><Pill :text="num(m(c).encoder_fallbacks_total)" :kind="m(c).encoder_fallbacks_total ? 'warn' : 'ok'" /></td>
           <td class="num" :title="`${c.viewers.webrtc} WebRTC, ${c.viewers.hls} HLS`">{{ c.viewers.webrtc }} / {{ c.viewers.hls }}</td>

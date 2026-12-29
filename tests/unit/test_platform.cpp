@@ -6,6 +6,7 @@
 #include "nmos/connections.hpp"
 #include "ops/api.hpp"
 #include "ops/mediamtx.hpp"
+#include "ops/metrics.hpp"
 #include "util/httpclient.hpp"
 #include "util/jsonutil.hpp"
 
@@ -263,4 +264,35 @@ TEST_CASE("a state file that cannot be written keeps the old file and the old se
     CHECK(store.get().channels[0].video_label == "PGM");
     CHECK(mwm::loadConfigFile(path, nullptr).at("CH1_VIDEO_LABEL") == "PGM");
     std::filesystem::remove_all(path + ".tmp");
+}
+
+TEST_CASE("livez names a stalled media thread; channels show a label used twice")
+{
+    auto const cfg = mwm::parseConfig({{"HOST_ID", "host"}, {"MONITOR_PUBLIC_IP", "10.1.2.3"}, {"MONITOR_CHANNELS", "3"}, {"CH1_VIDEO_LABEL", "PGM"}, {"CH3_VIDEO_LABEL", "PGM"}});
+    auto book = std::make_shared<mwm::ChannelBook>(cfg);
+    book->setMissingSamples(2, 480);
+    mwm::Api api(std::make_shared<mwm::ConfigStore>(cfg, std::map<std::string, mwm::ValueOrigin>{}, std::map<std::string, std::string>{}), book);
+    std::string stalled;
+    api.setStalledThread([&] { return stalled; });
+    mwm::HttpRequest get;
+    get.method = "GET";
+    get.path = "/livez";
+    CHECK(api.handle(get).status == 200);
+    stalled = "channel 2 video";
+    CHECK(api.handle(get).status == 503);
+    CHECK(api.handle(get).body.find("channel 2 video") != std::string::npos);
+
+    std::string err;
+    auto const root = mwm::json::parse(api.eventsJson(), &err);
+    REQUIRE(err.empty());
+    std::vector<bool> same;
+    for (auto const& channel : root.get<picojson::object>().at("channels").get<picojson::array>())
+    {
+        same.push_back(channel.get<picojson::object>().at("label_duplicate").get<bool>());
+    }
+    CHECK(same == std::vector<bool>{true, false, true});
+
+    auto const metrics = mwm::renderMetrics(cfg, book->snapshot(), "", "", "", {}, {}, "own");
+    CHECK(metrics.find("# TYPE mxl_webrtc_monitor_input_missing_samples_total counter\n") != std::string::npos);
+    CHECK(metrics.find("mxl_webrtc_monitor_input_missing_samples_total{input=\"2\"} 480\n") != std::string::npos);
 }

@@ -67,6 +67,7 @@ void ChannelBook::reset(Config const& cfg)
                 view.dropped_late = previous.dropped_late;
                 view.resyncs = previous.resyncs;
                 view.missing_grains = previous.missing_grains;
+                view.missing_samples = previous.missing_samples;
                 view.video_reopens = previous.video_reopens;
                 view.audio_reopens = previous.audio_reopens;
                 view.read_lag = previous.read_lag;
@@ -246,6 +247,15 @@ void ChannelBook::countReopen(int channel, LegKind kind)
     if (auto* view = find(channel))
     {
         ++(kind == LegKind::Video ? view->video_reopens : view->audio_reopens);
+    }
+}
+
+void ChannelBook::setMissingSamples(int channel, std::uint64_t samples)
+{
+    std::lock_guard const lock{mu_};
+    if (auto* view = find(channel))
+    {
+        view->missing_samples = samples;
     }
 }
 

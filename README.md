@@ -30,7 +30,7 @@ These defaults do not collide with mxl-decklink (8080, 3212), mxl-st2110-gateway
 
 ## Settings
 
-Environment, then `MONITOR_CONFIG_FILE`, then the defaults below. Unknown environment variables are ignored. Invalid values exit 78. There are no secrets. A change of a key in this table needs a restart; the channel keys (`CH<n>_*`, below the table) apply at once when they are changed over the API or the web UI.
+Environment, then `MONITOR_CONFIG_FILE`, then the defaults below. Unknown environment variables are ignored. An empty value means "not set". Yes/no settings take `true`/`false`, `1`/`0`, `yes`/`no` and `on`/`off`. Invalid values exit 78, and the message names the setting. There are no secrets. A change of a key in this table needs a restart; the channel keys (`CH<n>_*`, below the table) apply at once when they are changed over the API or the web UI.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -71,7 +71,7 @@ Environment, then `MONITOR_CONFIG_FILE`, then the defaults below. Unknown enviro
 | `NMOS_PORT` | 3242 | Node API. WebSocket is the next port |
 | `NMOS_SEED` | `$HOST_ID-monitor` | UUIDv5 seed for node, device and receivers |
 | `WEB_PORT` | 8100 | UI, REST, health, metrics |
-| `LOG_LEVEL` | `info` | |
+| `LOG_LEVEL` | `info` | `error`, `warn`, `info` or `debug` |
 | `MONITOR_SIMD` | `auto` | CPU code of the preview conversion: `auto` (AVX2 when the CPU has it), `avx2` or `scalar`. Environment only, read at start |
 | `MONITOR_CONFIG_FILE` | empty | optional JSON file under the environment |
 | `METRICS_AUDIO_PEAK` | false | publish per-channel peak gauges |
@@ -99,7 +99,9 @@ Channel keys are `CH<n>_VIDEO_LABEL`, `_AUDIO_LABEL`, `_PREVIEW_HEIGHT`, `_VIDEO
 | GET | `/api/v1/config/export` |
 | POST | `/api/v1/config/import` |
 
-`GET /api/v1/info` has the version, `label` (the node label), the MXL, nmos-cpp, GStreamer and MediaMTX versions, the available encoders and `simd` (the preview conversion's code, `avx2` or `scalar`). Each channel in `GET /api/v1/channels` (and on the WebSocket) has its settings, both IS-05 legs (`state`: `not_routed`, `waiting`, `no_signal`, `running` or `unsupported`; `reason`, `master_enable`, domain, flow, sender), format, `interlace_mode` and `field_preview` (see [Interlaced inputs](#interlaced-inputs)), encoder, viewers, `mediamtx` (`ready` and `tracks` of its MediaMTX path), playback URLs, meters (peak and RMS per input channel), `preview` (`path` of the stream, its publish `state` and the last `error`) and the TSL tally: `tsl_lh`, `tsl_rh`, `tsl_text_tally` (0 off, 1 red, 2 green, 3 amber), `tally` (the border colour) and `tsl_text` (the label). `PATCH /api/v1/channels/{n}` takes the channel settings (`video_label`, `audio_label`, `preview_height`, `video_bitrate_kbps`, `audio_bitrate_kbps`, `max_fps`, `audio_pair`, `downmix`, `overlay`, `overlay_label`, `overlay_source`, `overlay_format`, `tally_text`). `PUT /api/v1/config` replaces the configuration file with the given keys. A rejected change leaves the settings as they were.
+`GET /api/v1/info` has the version, `label` (the node label), the MXL, nmos-cpp, GStreamer and MediaMTX versions, the available encoders and `simd` (the preview conversion's code, `avx2` or `scalar`). Each channel in `GET /api/v1/channels` (and on the WebSocket) has its settings, `label_duplicate` (another channel has the same video or audio label), both IS-05 legs (`state`: `not_routed`, `waiting`, `no_signal`, `running` or `unsupported`; `reason`, `master_enable`, domain, flow, sender), format, `interlace_mode` and `field_preview` (see [Interlaced inputs](#interlaced-inputs)), encoder, viewers, `mediamtx` (`ready` and `tracks` of its MediaMTX path), playback URLs, meters (peak and RMS per input channel), `preview` (`path` of the stream, its publish `state` and the last `error`) and the TSL tally: `tsl_lh`, `tsl_rh`, `tsl_text_tally` (0 off, 1 red, 2 green, 3 amber), `tally` (the border colour) and `tsl_text` (the label). `PATCH /api/v1/channels/{n}` takes the channel settings (`video_label`, `audio_label`, `preview_height`, `video_bitrate_kbps`, `audio_bitrate_kbps`, `max_fps`, `audio_pair`, `downmix`, `overlay`, `overlay_label`, `overlay_source`, `overlay_format`, `tally_text`). `PUT /api/v1/config` replaces the configuration file with the given keys. A rejected change leaves the settings as they were.
+
+`/livez` is 200 while the process answers and its media threads move. It is 503 when one of them, the video or the audio thread of a channel, has not moved for 10 s: `{"status":"stalled","thread":"channel 2 video"}`, in the log `media_thread_stalled`. Inputs, the registry, the preview server, the start and the stop do not count.
 
 `/readyz` is 200 when the MXL root is a directory and, when `NMOS_REGISTRY_ADDRESS` is set, the Query API has returned this node once since the start; before that it is 503, and the body says which part is `false` (`mxl_root`, `nmos`). A registry that is lost later does not change the code: `nmos_registered` in the body and the metric `mxl_webrtc_monitor_nmos_registered` show it. `mediamtx` in the body is for information only, a failed preview does not make the monitor unready. `timing_trusted` is false (also as metric, and `timing_untrusted` in the log) when the host's TAI offset is not 37 s at the start: MXL counts in TAI, and grain indexes of other hosts do not fit then. `/statusz` has `preview`: the `mode` (`own` or `shared`), `publish_url`, `path_prefix`, in own mode `mediamtx` (`running`, `restarts`), and per channel `streams` (`channel`, `path`, `state`, `error`). Export is one JSON document with `version`, `settings` and `secrets_included: false`. Import restores settings and channels into `MONITOR_CONFIG_FILE` and skips keys set by the environment. There is nothing secret to omit.
 
@@ -230,6 +232,13 @@ Repeat for the audio receiver if you want sound. The multiviewer plays WHEP and 
 ## Contract
 
 [`docs/contract-conformance.md`](docs/contract-conformance.md) lists the requirements of the contract for MXL media functions, with status and evidence.
+
+## Licence
+
+- **The source code in this repository is MIT** (`LICENSE`), except for the files in `third_party/`, which keep their own licences.
+- **The container image is not only MIT.** The monitor in it encodes with x264, which is under the GPL (version 2 or later), and loads Ubuntu's FFmpeg, which is built with its GPL parts, both through GStreamer (LGPL). It also contains MXL and nmos-cpp (Apache-2.0) and the MediaMTX program (MIT). Whoever passes the image on has to follow the GPL for the monitor in it, too. The programs of the Ubuntu base image have their own licences, many of them the GPL.
+
+[`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md) lists every part of the image with version, licence and source. Each image has its own list in `/usr/share/doc/mxl-webrtc-monitor/`, and the licence texts beside it in `/usr/share/doc/`. `docker/licenses.sh` writes it during the image build.
 
 ## Build
 

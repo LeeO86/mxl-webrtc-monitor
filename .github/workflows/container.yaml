@@ -1,4 +1,6 @@
 name: container
+# main -> nightly-dev and git-<sha7>; a vX.Y.Z tag -> all tests of ci.yaml, then the image X.Y.Z, then the
+# GitHub release. A release tag is never moved, and there is no moving X.Y or X. A pull request only builds.
 on:
   pull_request:
   push:
@@ -11,7 +13,17 @@ permissions:
   contents: read
   packages: write
 jobs:
+  tests:
+    # Every tag, also a manual run on one.
+    if: startsWith(github.ref, 'refs/tags/')
+    uses: ./.github/workflows/ci.yaml
+    permissions:
+      contents: read
+
   build-and-push:
+    # Without a tag the tests are skipped here (they run as their own workflow).
+    needs: tests
+    if: ${{ !cancelled() && (needs.tests.result == 'success' || (needs.tests.result == 'skipped' && !startsWith(github.ref, 'refs/tags/'))) }}
     runs-on: ubuntu-24.04
     outputs:
       digest: ${{ steps.build.outputs.digest }}
@@ -25,9 +37,14 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Check the version tag
         # A v* tag must match the version the binary reports and the example deployment, the CHANGELOG
-        # must have its section, and a release image is never pushed twice.
-        if: startsWith(github.ref, 'refs/tags/v')
+        # must have its section, and a release image is never pushed twice. For every tag, because a tag
+        # without the v would also give an image tag X.Y.Z.
+        if: startsWith(github.ref, 'refs/tags/')
         run: |
+          if [[ "$GITHUB_REF" != refs/tags/v* ]]; then
+            echo "::error::a release tag is vX.Y.Z, not $GITHUB_REF_NAME"
+            exit 1
+          fi
           tag="${GITHUB_REF_NAME#v}"
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           cmake="$(sed -n 's/^project(mxl-webrtc-monitor VERSION \([0-9.]*\) .*/\1/p' CMakeLists.txt)"
@@ -38,8 +55,13 @@ jobs:
           grep -qF "\"$tag\"" src/version.hpp || { echo "::error file=src/version.hpp::the version is not $tag"; exit 1; }
           grep -qF "image: $image:$tag" deploy/mxl-webrtc-monitor.yaml || { echo "::error file=deploy/mxl-webrtc-monitor.yaml::the image is not $image:$tag"; exit 1; }
           grep -qE "^## (\[$tag\]|$tag( |$))" CHANGELOG.md || { echo "::error file=CHANGELOG.md::no section for $tag"; exit 1; }
-          if docker buildx imagetools inspect "$image:$tag" >/dev/null 2>&1; then
+          if answer="$(docker buildx imagetools inspect "$image:$tag" 2>&1)"; then
             echo "::error::$image:$tag already exists; a release tag is never moved (tag a new version instead)"
+            exit 1
+          fi
+          # Only the registry's "not found" says that it does not exist, not a timeout or a refusal.
+          if ! grep -qE "$image:$tag: not found|manifest unknown" <<< "$answer"; then
+            echo "::error::cannot tell whether $image:$tag exists: $answer"
             exit 1
           fi
       - id: meta
@@ -48,15 +70,15 @@ jobs:
           images: ghcr.io/${{ github.repository }}
           tags: |
             type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
             type=raw,value=nightly-dev,enable=${{ github.ref == 'refs/heads/main' }}
             type=sha,prefix=git-,enable=${{ github.ref == 'refs/heads/main' }}
           # No latest, and git-<sha7> only from the push to main,
           # so a tag build of the same commit does not move it.
           flavor: |
             latest=false
+          # The licence by name: the action would take that of the repository (MIT, the source code only).
           labels: |
+            org.opencontainers.image.licenses=MIT AND Apache-2.0 AND GPL-2.0-or-later
             io.dmf.mxl.revision=218ddaa0a08c12ffe75fc475ae65aa3d9eef16d7
       - id: build
         uses: docker/build-push-action@v6
@@ -73,7 +95,8 @@ jobs:
 
   release:
     # The GitHub release of a version tag: its CHANGELOG section, the image digest and the example files.
-    if: startsWith(github.ref, 'refs/tags/v')
+    # The result is named: with an own condition above, the default one would also look at skipped jobs.
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.build-and-push.result == 'success' }}
     needs: build-and-push
     runs-on: ubuntu-24.04
     permissions:
@@ -103,6 +126,10 @@ jobs:
             echo "$image:$version"
             echo "$image@$DIGEST"
             echo '```'
+            echo
+            echo "MXL commit: \`$(sed -n 's/^ARG MXL_REF=//p' docker/Dockerfile | head -n 1)\`"
+            echo
+            echo "Tested before the image was built: all unit tests and all tests in \`tests/integration/\`, with x264, without a GPU ([run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID))."
           } >> notes.md
           echo "$image@$DIGEST" > image-digest.txt
       - name: Create the GitHub release

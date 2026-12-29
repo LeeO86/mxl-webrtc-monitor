@@ -62,6 +62,12 @@ RUN cmake -S /src -B /src/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
     && cmake --build /src/build -j"$(nproc)" \
     && /src/build/unit-tests
 
+ARG MEDIAMTX_VERSION
+COPY --from=mediamtx /LICENSE /tmp/mediamtx/
+COPY --from=webui /web/node_modules/vue/LICENSE /web/node_modules/vue/package.json /tmp/web/vue/
+COPY --from=webui /web/node_modules/hls.js/LICENSE /web/node_modules/hls.js/package.json /tmp/web/hls.js/
+RUN MEDIAMTX_VERSION="${MEDIAMTX_VERSION}" /src/docker/licenses.sh texts /licenses
+
 FROM ubuntu:24.04 AS runtime
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         ca-certificates curl \
@@ -76,14 +82,17 @@ COPY --from=build /src/build/mxl-webrtc-monitor /usr/local/bin/mxl-webrtc-monito
 COPY --from=build /src/build/mxl-flow-writer /usr/local/bin/mxl-flow-writer
 COPY tests/integration/fake_registry.py /usr/local/share/mxl-webrtc-monitor/fake_registry.py
 COPY --from=mediamtx /mediamtx /usr/local/bin/mediamtx
-COPY --from=mediamtx /LICENSE /usr/share/doc/mediamtx/LICENSE
+COPY --from=build /licenses/ /usr/share/doc/
+RUN --mount=type=bind,source=docker/licenses.sh,target=/licenses.sh \
+    (cat /usr/share/doc/components.md && bash /licenses.sh packages) > /usr/share/doc/mxl-webrtc-monitor/THIRD_PARTY_LICENSES.md \
+    && rm /usr/share/doc/components.md
 RUN ldconfig \
     && if ! getent passwd 1000 >/dev/null; then \
          useradd --uid 1000 --no-create-home --shell /usr/sbin/nologin mxl; \
        fi
 USER 1000:1000
 LABEL org.opencontainers.image.source="https://github.com/LeeO86/mxl-webrtc-monitor" \
-      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.licenses="MIT AND Apache-2.0 AND GPL-2.0-or-later" \
       io.dmf.mxl.revision="218ddaa0a08c12ffe75fc475ae65aa3d9eef16d7"
 EXPOSE 8100 3242 3243 8888 8889 8189/udp 8189/tcp
 ENTRYPOINT ["/usr/local/bin/mxl-webrtc-monitor"]

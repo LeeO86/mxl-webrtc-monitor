@@ -42,6 +42,16 @@ TEST_CASE("domain scan uses id and accepts mirror domains")
     std::filesystem::remove_all(root);
 }
 
+TEST_CASE("a domain id in capital letters is the same id")
+{
+    auto const root = std::filesystem::temp_directory_path() / "mwm-domain-capitals";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root / "one");
+    std::ofstream(root / "one" / "domain_def.json") << R"({"id":"AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"})";
+    CHECK(mwm::resolveDomain(root.string(), "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "").has_value());
+    std::filesystem::remove_all(root);
+}
+
 TEST_CASE("a mirror with the id of its origin: the domain that has the flow wins")
 {
     auto const root = std::filesystem::temp_directory_path() / "mwm-domain-same-id";

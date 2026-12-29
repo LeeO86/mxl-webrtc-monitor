@@ -22,6 +22,8 @@ public:
     void start();
     void stop();
 
+    // The media thread that has not moved for 10 s, e.g. "channel 1 video"; empty when all do.
+    std::string stalledThread() const;
     std::string encoderAvailable() const;
     std::vector<std::uint64_t> fallbacks() const;
     std::vector<LatencyHistogram const*> latency() const;
