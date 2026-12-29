@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # container.yaml runs these tests before it builds a release image.
+  workflow_call:
 
 jobs:
   build-and-test:
