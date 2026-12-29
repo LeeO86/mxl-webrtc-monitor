@@ -124,7 +124,7 @@ export function fmtBitrate(bps) {
 
 /**
  * Per-channel numbers from /metrics (Prometheus text): `grains_read_total`, `grains_dropped_total_queue_full`,
- * `grains_dropped_total_too_late`, `resyncs_total`, `read_lag_grains`, `encode_fps`, `encode_latency_seconds_sum`
+ * `grains_dropped_total_too_late`, `resyncs_total`, `input_missing_samples_total`, `read_lag_grains`, `encode_fps`, `encode_latency_seconds_sum`
  * and `_count`, `encoder_fallbacks_total`, `output_bitrate_bps`. Keyed by channel number.
  */
 export function parseMetrics(text) {
@@ -133,8 +133,9 @@ export function parseMetrics(text) {
     const m = /^mxl_webrtc_monitor_(\w+)\{([^}]*)\} (\S+)$/.exec(line);
     if (!m) continue;
     const labels = Object.fromEntries([...m[2].matchAll(/(\w+)="([^"]*)"/g)].map((x) => [x[1], x[2]]));
-    if (!labels.channel || labels.le) continue;
-    const entry = (out[labels.channel] ||= {});
+    const channel = labels.channel || labels.input;
+    if (!channel || labels.le) continue;
+    const entry = (out[channel] ||= {});
     entry[labels.reason ? `${m[1]}_${labels.reason}` : m[1]] = Number(m[3]);
   }
   return out;

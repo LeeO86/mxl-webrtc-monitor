@@ -180,6 +180,22 @@ def pause(writer):
     return OLD
 
 
+def paused_shortly(writer):
+    """A writer that skips 0.3 s of the same flow: these samples are counted as missing."""
+    before = metric("input_missing_samples_total")
+    writer.send_signal(signal.SIGSTOP)
+    time.sleep(0.3)
+    writer.send_signal(signal.SIGCONT)
+    if wait_for(lambda: metric("input_missing_samples_total") - before >= 0.2 * 48000, 3) is None:
+        raise AssertionError(f"{metric('input_missing_samples_total') - before:.0f} missing audio samples counted for 0.3 s")
+    time.sleep(1)
+    counted = metric("input_missing_samples_total") - before
+    if counted > 0.6 * 48000:
+        raise AssertionError(f"{counted:.0f} missing audio samples counted for 0.3 s")
+    print(f"missing audio samples for a gap of 0.3 s: {counted:.0f}")
+    return OLD
+
+
 def deleted(writer, seconds=5):
     end(writer)
     flows_away()
@@ -351,7 +367,7 @@ def copied(writer):
     return NEW
 
 
-CASES = [pause, deleted, deleted_long, replaced, replaced_slower, replaced_raster, replaced_interlaced, replaced_after_invalid, killed,
+CASES = [pause, paused_shortly, deleted, deleted_long, replaced, replaced_slower, replaced_raster, replaced_interlaced, replaced_after_invalid, killed,
          domain_gone, domain_gone_long, renamed, same_activation, off_on, other_domain, origin_dead, mirror_dead, back_home, both_dead, copied]
 
 

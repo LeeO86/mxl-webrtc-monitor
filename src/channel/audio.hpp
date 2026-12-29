@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -33,6 +34,28 @@ AudioLevels measureLevels(float const* const* channels, int channelCount, std::s
 // Audio samples (48 kHz) the stream still owes: as many as the pushed video frames cover. Audio
 // timestamps count pushed samples, so pushing more than this would run ahead of the pipeline clock.
 std::uint64_t audioSamplesDue(std::uint64_t videoFrames, int rateNum, int rateDen, std::uint64_t samplesPushed);
+
+// Counts the samples of a flow that were not read: skipped, or not there in time (silence was sent).
+class SampleGaps
+{
+public:
+    // [start, start + count) was read.
+    void read(std::uint64_t start, std::uint64_t count)
+    {
+        if (next_ && start > *next_)
+        {
+            missing_ += start - *next_;
+        }
+        next_ = next_ ? std::max(*next_, start + count) : start + count;
+    }
+    // Another flow, or the same one made again: its indexes say nothing about the ones before.
+    void restart() { next_.reset(); }
+    std::uint64_t missing() const { return missing_; }
+
+private:
+    std::optional<std::uint64_t> next_;
+    std::uint64_t missing_ = 0;
+};
 
 enum class AudioStep
 {

@@ -50,6 +50,7 @@ struct ChannelView
     std::uint64_t dropped_late = 0;
     std::uint64_t resyncs = 0;
     std::uint64_t missing_grains = 0; // grains without a picture: skipped by the writer, invalid or never read
+    std::uint64_t missing_samples = 0; // audio samples skipped or not there in time
     std::uint64_t video_reopens = 0;
     std::uint64_t audio_reopens = 0;
     double read_lag = 0;
@@ -92,6 +93,7 @@ public:
     void setEncoder(int channel, std::string const& encoder);
     void setCounters(int channel, std::uint64_t grains, std::uint64_t droppedQueue, std::uint64_t droppedLate, std::uint64_t resyncs, std::uint64_t missingGrains, double lag, double fps, double bitrate);
     void countReopen(int channel, LegKind kind); // the flow was made again under its id
+    void setMissingSamples(int channel, std::uint64_t samples);
     void setLevels(int channel, std::vector<double> peak, std::vector<double> rms);
     void setSourceLabel(int channel, std::string const& label);
     void setViewers(int channel, int webrtc, int hls);

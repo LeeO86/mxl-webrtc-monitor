@@ -1402,6 +1402,7 @@ private:
                 audioFlow_ = route.flow_id;
                 audioHeadSeen_ = MXL_UNDEFINED_INDEX;
                 audioCursor_.reset();
+                audioGaps_.restart();
                 auto const parsed = parseAudioDef(readFlowDef(audioInstance_, route.flow_id));
                 audioChannels_ = parsed.channels;
                 attempt = 0;
@@ -1522,6 +1523,8 @@ private:
                 pushSilence(plan.count);
                 continue;
             }
+            audioGaps_.read(plan.start, plan.count);
+            book_.setMissingSamples(index_, audioGaps_.missing());
             std::vector<std::vector<float>> planar;
             copySamples(slice, static_cast<std::size_t>(plan.count), planar);
             std::vector<float const*> ptrs(planar.size());
@@ -1610,6 +1613,7 @@ private:
     std::uint64_t rateBytes_ = 0;
     double encodeFps_ = 0;
     double bitrateBps_ = 0;
+    SampleGaps audioGaps_;
     std::optional<std::uint64_t> audioCursor_;                            // flow sample after the last pushed one
     std::optional<std::chrono::steady_clock::time_point> audioWaitSince_; // waiting for the head since
 };
